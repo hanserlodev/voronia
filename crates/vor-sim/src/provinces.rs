@@ -153,7 +153,9 @@ pub fn generate_provinces(
     }
 
     while !queue.is_empty() {
-        let (e, p, province, state) = queue.pop().unwrap();
+        let (e, p, province, state) = queue
+            .pop()
+            .expect("queue non-empty by loop guard: provinces expansion");
         let neighbors = pack.cells.adjacency.get(e).cloned().unwrap_or_default();
         for nb in neighbors {
             let e = nb as usize;

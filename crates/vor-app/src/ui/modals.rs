@@ -1,9 +1,13 @@
+//! Export / Save / Load / New-Map modals (egui windows).
+
 use std::path::Path;
 
+use crate::png_export::ExportOverlays;
 use vor_core::World;
 use vor_render::layers::DynamicLayerIds;
 use vor_render::{Camera, LayerFlags, Renderer};
 
+/// Export modal — PNG / SVG / JSON (JSON deferred).
 #[allow(clippy::too_many_arguments)]
 pub fn export_modal(
     ctx: &egui::Context,
@@ -12,6 +16,7 @@ pub fn export_modal(
     camera: &Camera,
     layer_flags: &LayerFlags,
     dyn_ids: &DynamicLayerIds,
+    overlays: &ExportOverlays<'_>,
     vorn_save_path: &Path,
     world: &World,
 ) {
@@ -36,6 +41,7 @@ pub fn export_modal(
                             camera,
                             layer_flags,
                             dyn_ids,
+                            overlays,
                             camera.extent_y as u32 * 2,
                             camera.extent_y as u32,
                             &path,
@@ -60,6 +66,7 @@ pub fn export_modal(
         });
 }
 
+/// Save modal — manual `.vorn` save + autosave toggle.
 pub fn save_modal(
     ctx: &egui::Context,
     show: &mut bool,
@@ -81,6 +88,7 @@ pub fn save_modal(
         });
 }
 
+/// Load modal — placeholder until OS file dialog is wired.
 pub fn load_modal(ctx: &egui::Context, show: &mut bool) {
     egui::Window::new("Load")
         .open(show)
@@ -91,6 +99,7 @@ pub fn load_modal(ctx: &egui::Context, show: &mut bool) {
         });
 }
 
+/// New-map modal — placeholder for future procedural generation UI.
 pub fn new_map_modal(ctx: &egui::Context, show: &mut bool) {
     egui::Window::new("New Map")
         .open(show)

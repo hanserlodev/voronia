@@ -50,7 +50,11 @@ fn radial_distance(points: &[[f64; 2]], sq_tolerance: f64) -> Vec<[f64; 2]> {
         }
     }
     if result.last() != points.last() {
-        result.push(*points.last().unwrap());
+        result.push(
+            *points
+                .last()
+                .expect("points non-empty: checked radial_distance early return"),
+        );
     }
     result
 }

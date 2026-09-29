@@ -154,6 +154,7 @@ struct State {
     last_autosave: Instant,
     edit_buffer: EditBuffer,
     dirty: bool,
+    style_dirty: bool,
     active_tab: ui::TabId,
     show_export_modal: bool,
     show_save_modal: bool,
@@ -162,6 +163,20 @@ struct State {
     texture_name: String,
     /// FMG `data-x`/`data-y` paper shift, world units.
     texture_shift: [f32; 2],
+    // ---- Style state (Fase C) ----
+    heightmap_scheme: vor_render::heightmap::HeightmapScheme,
+    heightmap_terracing: f32,
+    heightmap_skip: u8,
+    heightmap_relax: usize,
+    heightmap_curved: bool,
+    grid_pattern: String,
+    grid_scale: f32,
+    grid_dx: f32,
+    grid_dy: f32,
+    relief_density: f32,
+    relief_size: f32,
+    relief_set: String,
+    biomes_opacity: f32,
     texture_overlay: Option<vor_render::TextureOverlay>,
     /// FMG `#oceanPattern`: tiled pattern image over the ocean base.
     ocean_pattern: Option<vor_render::OceanPatternOverlay>,
@@ -954,8 +969,22 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         last_autosave: Instant::now(),
         edit_buffer,
         dirty: false,
+        style_dirty: false,
         texture_name,
         texture_shift: [0.0, 0.0],
+        heightmap_scheme: vor_render::heightmap::HeightmapScheme::Bright,
+        heightmap_terracing: 0.0,
+        heightmap_skip: 5,
+        heightmap_relax: 0,
+        heightmap_curved: true,
+        grid_pattern: "pointyHex".to_string(),
+        grid_scale: 1.0,
+        grid_dx: 0.0,
+        grid_dy: 0.0,
+        relief_density: 0.4,
+        relief_size: 1.0,
+        relief_set: "simple".to_string(),
+        biomes_opacity: 1.0,
         texture_overlay,
         ocean_pattern: ocean_pattern_overlay,
         relief_overlay,
@@ -1209,6 +1238,20 @@ impl State {
         let texture_name = &mut self.texture_name;
         let texture_shift = &mut self.texture_shift;
         let temp_unit = &mut self.temp_unit;
+        let heightmap_scheme = &mut self.heightmap_scheme;
+        let heightmap_terracing = &mut self.heightmap_terracing;
+        let heightmap_skip = &mut self.heightmap_skip;
+        let heightmap_relax = &mut self.heightmap_relax;
+        let heightmap_curved = &mut self.heightmap_curved;
+        let grid_pattern = &mut self.grid_pattern;
+        let grid_scale = &mut self.grid_scale;
+        let grid_dx = &mut self.grid_dx;
+        let grid_dy = &mut self.grid_dy;
+        let relief_density = &mut self.relief_density;
+        let relief_size = &mut self.relief_size;
+        let relief_set = &mut self.relief_set;
+        let biomes_opacity = &mut self.biomes_opacity;
+        let style_dirty = &mut self.style_dirty;
         let _texture_overlay = &mut self.texture_overlay;
         let active_tab = &mut self.active_tab;
         let layer_flags = &mut self.layer_flags;
@@ -1224,6 +1267,13 @@ impl State {
         let dyn_ids = &self.dyn_ids;
         let mesh_bounds_min = self.mesh_bounds_min;
         let mesh_bounds_max = self.mesh_bounds_max;
+        let export_texture_overlay = &self.texture_overlay;
+        let export_relief_overlay = &self.relief_overlay;
+        let export_goods_overlay = &self.goods_overlay;
+        let export_compass_overlay = &self.compass_overlay;
+        let export_marker_emoji_overlay = &self.marker_emoji_overlay;
+        let export_state_labels_overlay = &self.state_labels_overlay;
+        let export_texture_shift = *texture_shift;
 
         let output = self.egui_ctx.run(raw_input, |ctx| {
             // Cell tooltip (Azgaar-style): small box under the cursor.
@@ -1281,9 +1331,28 @@ impl State {
                         ui::TabId::Info => ui::info_tab(ui, picked_cell, world, edit_buffer, dirty),
                         ui::TabId::Tools => ui::tools_tab(ui, world, dirty),
                         ui::TabId::Options => ui::options_tab(ui),
-                        ui::TabId::Style => {
-                            ui::style_tab(ui, texture_name, texture_shift, temp_unit)
-                        }
+                        ui::TabId::Style => ui::style_tab(
+                            ui,
+                            crate::ui::style::StyleState {
+                                texture_name,
+                                texture_shift,
+                                temp_unit,
+                                heightmap_scheme,
+                                heightmap_terracing,
+                                heightmap_skip,
+                                heightmap_relax,
+                                heightmap_curved,
+                                grid_pattern,
+                                grid_scale,
+                                grid_dx,
+                                grid_dy,
+                                relief_density,
+                                relief_size,
+                                relief_set,
+                                biomes_opacity,
+                                dirty: style_dirty,
+                            },
+                        ),
                         ui::TabId::About => ui::about_tab(ui),
                     }
 
@@ -1314,6 +1383,15 @@ impl State {
 
             // --- Modals (outside sidebar, centered) ---
             if *show_export {
+                let overlays = crate::png_export::ExportOverlays {
+                    texture: export_texture_overlay.as_ref(),
+                    texture_shift: export_texture_shift,
+                    relief: export_relief_overlay.as_ref(),
+                    goods_icons: export_goods_overlay.as_ref(),
+                    compass: export_compass_overlay.as_ref(),
+                    marker_emoji: export_marker_emoji_overlay.as_ref(),
+                    state_labels: export_state_labels_overlay.as_ref(),
+                };
                 ui::export_modal(
                     ctx,
                     show_export,
@@ -1321,6 +1399,7 @@ impl State {
                     camera,
                     layer_flags,
                     dyn_ids,
+                    &overlays,
                     &vorn_save_path,
                     world,
                 );
@@ -1387,6 +1466,62 @@ impl State {
                 }
             }
         });
+
+        // Style rebuilds run OUTSIDE the egui closure: the closure already
+        // holds disjoint `&mut` borrows of `self.*` fields, so any direct
+        // `self.xxx` access inside it conflicts (E0500/E0502). The Style tab
+        // sets `self.style_dirty = true` via the borrowed `style_dirty` ref;
+        // we pick it up here once the closure (and those borrows) is done.
+        if self.style_dirty {
+            // Heightmap rebuild (scheme/skip/relax/terracing/curve)
+            {
+                use vor_render::isoline::{build_heightmap_band_mesh_with, HeightmapBandOptions};
+                let opts = HeightmapBandOptions {
+                    scheme: self.heightmap_scheme,
+                    skip: self.heightmap_skip,
+                    relax: self.heightmap_relax,
+                    terracing: self.heightmap_terracing,
+                    curved: self.heightmap_curved,
+                };
+                let new_mesh = build_heightmap_band_mesh_with(&world.pack, &opts);
+                self.renderer
+                    .update_layer(vor_render::layers::LayerFlags::LAYER_HEIGHTMAP, &new_mesh);
+            }
+            // Grid rebuild — pattern/scale/dx/dy handling deferred to grid.rs refactor;
+            // for now rebuild with world bounds to demonstrate dirty tracking.
+            {
+                let grid_mesh = vor_render::grid::build_grid_lines(
+                    [0.0, 0.0],
+                    [world.grid.width, world.grid.height],
+                );
+                self.renderer
+                    .update_line_layer(self.dyn_ids.grid_line, &grid_mesh);
+            }
+            // Relief rebuild (density/size/set) — reuses init logic
+            {
+                let relief_icons = vor_render::relief::build_relief_instances(
+                    &world.pack,
+                    world.header.seed.parse::<u64>().unwrap_or(0),
+                    &vor_render::relief::ReliefSettings {
+                        density: self.relief_density,
+                        size: self.relief_size,
+                    },
+                );
+                // For set selection, reload atlas if needed (simple uses same atlas for now)
+                if let Some(overlay) = load_relief_atlas(
+                    &self.renderer.device,
+                    &self.renderer.queue,
+                    self.renderer.format,
+                    self.renderer.msaa_count,
+                    self.renderer.camera_bind_layout(),
+                    &relief_icons,
+                ) {
+                    self.relief_overlay = Some(overlay);
+                }
+            }
+            self.style_dirty = false;
+            tracing::info!("style rebuilt: heightmap/grid/relief");
+        }
 
         // Upload textures (font atlas etc.)
         for (tex_id, img_delta) in &output.textures_delta.set {
@@ -1813,23 +1948,6 @@ fn pick_cell(world: [f32; 2], points: &[[f32; 2]]) -> Option<usize> {
         .filter(|&(_, d2)| d2 < threshold)
         .min_by(|&(_, a), &(_, b)| a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal))
         .map(|(i, _)| i)
-}
-
-#[allow(dead_code)]
-fn hex_color_to_linear(hex: &str) -> [f32; 3] {
-    let hex = hex.trim_start_matches('#');
-    let r = u8::from_str_radix(hex.get(0..2).unwrap_or("00"), 16).unwrap_or(0);
-    let g = u8::from_str_radix(hex.get(2..4).unwrap_or("00"), 16).unwrap_or(0);
-    let b = u8::from_str_radix(hex.get(4..6).unwrap_or("00"), 16).unwrap_or(0);
-    fn srgb_to_linear(c: u8) -> f32 {
-        let c = c as f32 / 255.0;
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    }
-    [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
 }
 
 /// Texture names available as map overlays.

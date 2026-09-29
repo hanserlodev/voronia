@@ -186,7 +186,9 @@ pub fn generate_cultures(
     }
 
     while !queue.is_empty() {
-        let (cell_id, priority, culture_id) = queue.pop().unwrap();
+        let (cell_id, priority, culture_id) = queue
+            .pop()
+            .expect("queue non-empty by loop guard: cultures expansion");
         let culture = cultures.get(culture_id as usize);
         let (kind, expansionism) = match culture {
             Some(c) => (c.kind, c.expansionism),

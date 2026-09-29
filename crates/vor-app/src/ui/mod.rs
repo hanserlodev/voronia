@@ -4,7 +4,7 @@ mod info;
 mod layers;
 mod modals;
 mod options;
-mod style;
+pub mod style;
 mod tools;
 
 pub use about::show as about_tab;

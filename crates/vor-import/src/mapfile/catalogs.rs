@@ -256,7 +256,10 @@ fn sanitize_lone_surrogates(s: &str) -> String {
             }
         }
         // Default case: copy the byte as UTF-8.
-        let ch = s[i..].chars().next().unwrap();
+        let ch = s[i..]
+            .chars()
+            .next()
+            .expect("s[i..] non-empty: i < bytes.len() guard");
         out.push(ch);
         i += ch.len_utf8();
     }

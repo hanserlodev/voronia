@@ -7,19 +7,36 @@ use std::path::Path;
 use std::sync::mpsc;
 
 use anyhow::{Context, Result};
-use vor_render::{layers::DynamicLayerIds, Camera, LayerFlags, Renderer};
+use vor_render::goods::GoodsIconsOverlay;
+use vor_render::relief::ReliefIconsOverlay;
+use vor_render::TextureOverlay;
+use vor_render::{
+    compass::CompassOverlay, layers::DynamicLayerIds, state_labels::StateLabelsOverlay, Camera,
+    LayerFlags, Renderer,
+};
 
 /// Renders the map to a PNG of the specified size.
 ///
 /// `surface_size` is the current window size (for camera and format).
 /// `export_width`/`export_height` is the output resolution.
 /// The camera is used as-is (same view as the current viewport).
+pub struct ExportOverlays<'a> {
+    pub texture: Option<&'a TextureOverlay>,
+    pub texture_shift: [f32; 2],
+    pub relief: Option<&'a ReliefIconsOverlay>,
+    pub goods_icons: Option<&'a GoodsIconsOverlay>,
+    pub compass: Option<&'a CompassOverlay>,
+    pub marker_emoji: Option<&'a StateLabelsOverlay>,
+    pub state_labels: Option<&'a StateLabelsOverlay>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn export_png(
     renderer: &Renderer,
     camera: &Camera,
     layer_flags: &LayerFlags,
     dyn_ids: &DynamicLayerIds,
+    overlays: &ExportOverlays<'_>,
     export_width: u32,
     export_height: u32,
     path: &Path,
@@ -149,12 +166,43 @@ pub fn export_png(
                 vor_render::layers::DrawItem::Line(idx) => {
                     renderer.draw_line_layer(&mut pass, idx);
                 }
-                // #texture and #terrain overlays live on the app State (own
-                // pipelines); exporting them is Phase C work.
-                vor_render::layers::DrawItem::Texture => {}
-                vor_render::layers::DrawItem::Relief => {}
-                vor_render::layers::DrawItem::GoodsIcons => {}
-                vor_render::layers::DrawItem::Compass => {}
+                vor_render::layers::DrawItem::Texture => {
+                    if let Some(tex) = overlays.texture {
+                        tex.set_shift_world(queue, overlays.texture_shift);
+                        pass.set_stencil_reference(1);
+                        tex.draw(&mut pass, &renderer.camera_bind);
+                    }
+                }
+                vor_render::layers::DrawItem::Relief => {
+                    if let Some(o) = overlays.relief {
+                        o.draw(&mut pass, &renderer.camera_bind);
+                    }
+                }
+                vor_render::layers::DrawItem::GoodsIcons => {
+                    if let Some(o) = overlays.goods_icons {
+                        o.draw(&mut pass, &renderer.camera_bind);
+                    }
+                }
+                vor_render::layers::DrawItem::Compass => {
+                    if let Some(o) = overlays.compass {
+                        pass.set_stencil_reference(0);
+                        o.draw(&mut pass, &renderer.camera_bind);
+                        pass.set_stencil_reference(1);
+                    }
+                }
+            }
+        }
+        // Overlay text/state-label layers that are not in draw_sequence
+        // but are drawn after it in the interactive frame. Render them
+        // here if their flags are on — they use the same camera/stencil.
+        if layer_flags.markers {
+            if let Some(o) = overlays.marker_emoji {
+                o.draw(&mut pass, &renderer.camera_bind);
+            }
+        }
+        if layer_flags.labels {
+            if let Some(o) = overlays.state_labels {
+                o.draw(&mut pass, &renderer.camera_bind);
             }
         }
     }

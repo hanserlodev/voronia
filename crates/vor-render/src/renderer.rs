@@ -806,6 +806,34 @@ impl Renderer {
         idx
     }
 
+    pub fn update_layer(&mut self, layer_idx: usize, mesh: &HeightmapMesh) {
+        if layer_idx == 0 {
+            self.set_mesh(mesh);
+            return;
+        }
+        let idx = layer_idx - 1;
+        let Some(layer) = self.layers.get_mut(idx) else {
+            return;
+        };
+        let vertex_buf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("vor-layer-{idx}-vbo")),
+                contents: bytemuck::cast_slice(&mesh.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index_buf = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("vor-layer-{idx}-ibo")),
+                contents: bytemuck::cast_slice(&mesh.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        layer.vertex_buf = Some(vertex_buf);
+        layer.index_buf = Some(index_buf);
+        layer.index_count = mesh.indices.len() as u32;
+    }
+
     /// Replaces the buffers of an existing line layer (used by layers whose
     /// geometry changes at runtime — e.g. the coordinates graticule rebuilt
     /// on zoom steps, like FMG's `drawCoordinates` redrawing every pan).

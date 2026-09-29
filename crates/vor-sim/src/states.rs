@@ -259,7 +259,9 @@ fn expand_states(
     }
 
     while !queue.is_empty() {
-        let (e, p, s, b) = queue.pop().unwrap();
+        let (e, p, s, b) = queue
+            .pop()
+            .expect("queue non-empty by loop guard: states expansion");
         let state = &states[s as usize];
         let type_name = culture_type_name(&state.kind);
 

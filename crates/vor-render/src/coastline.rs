@@ -312,59 +312,6 @@ pub fn fractalize_polygon(
     (result_pts_f32, spans)
 }
 
-#[allow(dead_code)]
-fn tessellate_fill(points: &[[f32; 2]], color: [f32; 4]) -> HeightmapMesh {
-    let mut mesh: VertexBuffers<HeightmapVertex, u32> = VertexBuffers::new();
-    let mut tess = FillTessellator::new();
-
-    if points.len() < 3 {
-        return HeightmapMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            bounds_min: [f32::INFINITY; 2],
-            bounds_max: [f32::NEG_INFINITY; 2],
-        };
-    }
-
-    let mut builder = Path::builder();
-    builder.begin(point(points[0][0], points[0][1]));
-    for pt in points.iter().skip(1) {
-        builder.line_to(point(pt[0], pt[1]));
-    }
-    builder.end(true);
-    let path = builder.build();
-
-    let mut buffer_builder = BuffersBuilder::new(&mut mesh, ColorCtor(color));
-    let opts = FillOptions::default().with_fill_rule(lyon::tessellation::FillRule::EvenOdd);
-    if tess
-        .tessellate_path(&path, &opts, &mut buffer_builder)
-        .is_err()
-    {
-        return HeightmapMesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            bounds_min: [f32::INFINITY; 2],
-            bounds_max: [f32::NEG_INFINITY; 2],
-        };
-    }
-
-    let mut bounds_min = [f32::INFINITY; 2];
-    let mut bounds_max = [f32::NEG_INFINITY; 2];
-    for v in &mesh.vertices {
-        bounds_min[0] = bounds_min[0].min(v.pos[0]);
-        bounds_min[1] = bounds_min[1].min(v.pos[1]);
-        bounds_max[0] = bounds_max[0].max(v.pos[0]);
-        bounds_max[1] = bounds_max[1].max(v.pos[1]);
-    }
-
-    HeightmapMesh {
-        vertices: mesh.vertices,
-        indices: mesh.indices,
-        bounds_min,
-        bounds_max,
-    }
-}
-
 pub fn build_fractal_landmass_mesh(
     vertices: &VoronoiVertices,
     features: &[Feature],

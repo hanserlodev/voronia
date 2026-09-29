@@ -44,13 +44,21 @@ impl VornHeader {
         if magic != VORN_MAGIC {
             return Err(super::error::FormatError::InvalidMagic { found: magic });
         }
-        let format_version = u16::from_le_bytes(bytes[4..6].try_into().unwrap());
+        let format_version = u16::from_le_bytes(
+            bytes[4..6]
+                .try_into()
+                .expect("header slice [4..6] is exactly 2 bytes"),
+        );
         if format_version != VORN_FORMAT_VERSION {
             return Err(super::error::FormatError::UnsupportedVersion(
                 format_version,
             ));
         }
-        let metadata_len = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
+        let metadata_len = u32::from_le_bytes(
+            bytes[6..10]
+                .try_into()
+                .expect("header slice [6..10] is exactly 4 bytes"),
+        );
         let compression = bytes[10];
         Ok(Self {
             format_version,

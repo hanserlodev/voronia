@@ -1,27 +1,51 @@
+//! Coastline path construction — converts fractalized points + spans to a lyon path.
+//!
+//! Azgaar's `buildCoastlinePath()` differentiates smooth (1-segment) vs jagged
+//! (multi-segment) spans: smooth spans become a single `QuadTo` via the midpoint
+//! of the underlying edge, jagged spans become a chain of `CubicTo` with
+//! Catmull-Rom-derived control points. This file is a bit-exact port.
+
 use lyon::geom::point;
 use lyon::path::Path;
 
+/// A coastline span — one original edge expanded to 1 or N fractal segments.
 #[derive(Debug, Clone)]
 pub struct CoastlineSpan {
+    /// Start index in `fractal_points`.
     pub start_idx: usize,
+    /// End index in `fractal_points` (wraps).
     pub end_idx: usize,
+    /// `true` if the span was not subdivided (single segment).
     pub is_smooth: bool,
 }
 
+/// Path command for the intermediate coastline path.
 #[derive(Debug, Clone)]
 pub enum PathCommand {
+    /// Move to `(x, y)`.
     MoveTo(f32, f32),
+    /// Line to `(x, y)`.
     LineTo(f32, f32),
+    /// Quadratic bezier to `(x, y)` via `(cx, cy)`.
     QuadTo(f32, f32, f32, f32),
+    /// Cubic bezier to `(x, y)` via `(c1x,c1y)` and `(c2x,c2y)`.
     CubicTo(f32, f32, f32, f32, f32, f32),
+    /// Close the path.
     Close,
 }
 
+/// Intermediate coastline path before tessellation.
 #[derive(Debug, Clone)]
 pub struct CoastlinePath {
+    /// Ordered commands.
     pub commands: Vec<PathCommand>,
 }
 
+/// Builds a coastline path from fractal points and spans.
+///
+/// Mirrors Azgaar's `buildCoastlinePath()` — smooth spans emit `QuadTo`,
+/// jagged spans emit a chain of `CubicTo` with control points derived from
+/// neighboring points (`(b - prev)/8` and `(nnext - a)/8`).
 pub fn build_coastline_path(fractal_points: &[[f32; 2]], spans: &[CoastlineSpan]) -> CoastlinePath {
     let m = spans.len();
     if m == 0 || fractal_points.is_empty() {
@@ -96,6 +120,7 @@ pub fn build_coastline_path(fractal_points: &[[f32; 2]], spans: &[CoastlineSpan]
     CoastlinePath { commands }
 }
 
+/// Converts a [`CoastlinePath`] to a `lyon::path::Path` for tessellation.
 pub fn coastline_path_to_lyon(path: &CoastlinePath) -> Path {
     let mut builder = Path::builder();
     for cmd in &path.commands {
