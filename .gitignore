@@ -32,3 +32,6 @@ desktop.ini
 # Editor / language server caches
 .cache/
 *.iml
+
+.env
+.env.local

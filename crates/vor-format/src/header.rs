@@ -47,7 +47,7 @@ impl VornHeader {
         let format_version = u16::from_le_bytes(
             bytes[4..6]
                 .try_into()
-                .expect("header slice [4..6] is exactly 2 bytes"),
+                .map_err(|_| super::error::FormatError::TruncatedHeader)?,
         );
         if format_version != VORN_FORMAT_VERSION {
             return Err(super::error::FormatError::UnsupportedVersion(
@@ -57,7 +57,7 @@ impl VornHeader {
         let metadata_len = u32::from_le_bytes(
             bytes[6..10]
                 .try_into()
-                .expect("header slice [6..10] is exactly 4 bytes"),
+                .map_err(|_| super::error::FormatError::TruncatedHeader)?,
         );
         let compression = bytes[10];
         Ok(Self {

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod png_export;
 mod svg_export;
 mod ui;

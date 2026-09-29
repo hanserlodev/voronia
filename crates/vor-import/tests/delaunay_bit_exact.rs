@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Bit-exact test: Delaunay triangulation over `allPoints = points.concat(boundary)`
 //! using the crate `delaunator = "1.1"` vs the JS `delaunator@5.1.0` (the one Azgaar uses
 //! per `azgaar-fmg/package-lock.json` line 1599: `resolved: delaunator-5.1.0.tgz`).

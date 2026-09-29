@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Full handshake test with the real Sorvik `.map` (azgaar.github.io v1.138.0,
 //! 24 Jul 2026). Loads the file end-to-end with `vor_import::mapfile::Loader::load`
 //! and validates structural invariants to confirm that the parser + geometry

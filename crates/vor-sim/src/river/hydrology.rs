@@ -47,7 +47,7 @@ pub fn resolve_depressions(pack: &Pack, h: &mut [f32]) {
     let mut land: Vec<usize> = (0..n)
         .filter(|&i| h[i] >= 20.0 && !cells.adjacency.get(i).is_none_or(|a| a.is_empty()))
         .collect();
-    land.sort_by(|&a, &b| h[a].partial_cmp(&h[b]).unwrap_or(std::cmp::Ordering::Equal));
+    land.sort_by(|&a, &b| h[a].total_cmp(&h[b]));
 
     for _ in 0..max_iterations {
         let mut depressions: u32 = 0;
@@ -107,11 +107,7 @@ pub fn define_lake_climate(pack: &mut Pack, h: &[f32], grid: &Grid) {
         let lowest = feat
             .shoreline
             .iter()
-            .min_by(|&&a, &&b| {
-                h[a as usize]
-                    .partial_cmp(&h[b as usize])
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .min_by(|&&a, &&b| h[a as usize].total_cmp(&h[b as usize]))
             .copied();
 
         feat.closed = false;
@@ -143,11 +139,11 @@ pub fn detect_close_lakes(pack: &Pack, h: &[f32]) -> Vec<bool> {
         // BFS from the lowest shoreline cell to see if it reaches the ocean
         let mut visited = vec![false; pack.cells.len()];
         let mut queue = std::collections::VecDeque::new();
-        if let Some(&start) = feat.shoreline.iter().min_by(|&&a, &&b| {
-            h[a as usize]
-                .partial_cmp(&h[b as usize])
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }) {
+        if let Some(&start) = feat
+            .shoreline
+            .iter()
+            .min_by(|&&a, &&b| h[a as usize].total_cmp(&h[b as usize]))
+        {
             queue.push_back(start as usize);
             visited[start as usize] = true;
         }
@@ -222,7 +218,7 @@ pub fn drain_water(pack: &mut Pack, h: &mut [f32], grid: &Grid) {
     }
 
     let mut land: Vec<usize> = (0..n).filter(|&i| h[i] >= 20.0).collect();
-    land.sort_by(|&a, &b| h[b].partial_cmp(&h[a]).unwrap_or(std::cmp::Ordering::Equal));
+    land.sort_by(|&a, &b| h[b].total_cmp(&h[a]));
 
     for &i in &land {
         let precip = prec[i] as f32 / modifier;

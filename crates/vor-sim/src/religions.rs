@@ -137,9 +137,9 @@ pub fn generate_religions(
     }
 
     while !queue.is_empty() {
-        let (cell_id, p, r, state) = queue
-            .pop()
-            .expect("queue non-empty by loop guard: religions expansion");
+        let Some((cell_id, p, r, state)) = queue.pop() else {
+            break;
+        };
         let religion = religions.get(r as usize).cloned().unwrap_or_default();
         let culture = pack.cells.culture.get(cell_id).copied().unwrap_or(0);
 

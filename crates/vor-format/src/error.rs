@@ -16,4 +16,14 @@ pub enum FormatError {
 
     #[error("checksum mismatch: expected {expected}, computed {actual}")]
     ChecksumMismatch { expected: u32, actual: u32 },
+
+    #[error("file too large: {what} ({size} bytes) exceeds limit {limit}")]
+    TooLarge {
+        what: &'static str,
+        size: u64,
+        limit: u64,
+    },
+
+    #[error("truncated header")]
+    TruncatedHeader,
 }

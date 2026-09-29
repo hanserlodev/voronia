@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Bit-exact test: the `Voronoi` class of Azgaar (`voronoi.ts`) reproduced in Rust
 //! (`vor_import::geometry::voronoi::calculate_voronoi`) over the same input of
 //! `placePoints(2000, 2000, 10000, "861039636") + boundary` + `delaunator::from_pairs`.

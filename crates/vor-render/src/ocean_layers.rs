@@ -151,7 +151,7 @@ pub fn build_bathymetry_mesh(grid: &Grid, limits: &[i8]) -> HeightmapMesh {
             } else if v2 >= 0 && Some(v2 as u32) != prev && c0 != c2 {
                 next = v2 as u32;
             }
-            if next == *chain.last().unwrap() {
+            if chain.last().is_some_and(|last| next == *last) {
                 break; // "Next vertex is not found"
             }
             current = next;

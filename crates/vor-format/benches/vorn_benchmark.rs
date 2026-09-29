@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 
 const SORVIK_MAP_PATH: &str = concat!(

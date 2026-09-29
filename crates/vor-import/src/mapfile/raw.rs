@@ -64,6 +64,7 @@ impl RawMap {
     /// Access by index, panicking if out of range. For internal loader use when
     /// the slot is mandatory.
     #[inline]
+    #[allow(clippy::panic)]
     pub fn must(&self, idx: usize) -> &str {
         self.slots
             .get(idx)
@@ -86,10 +87,16 @@ pub fn parse(bytes: &[u8]) -> Result<RawMap, RawError> {
         std::str::from_utf8(bytes)?.to_string()
     } else {
         // Try gzip decompression. If it fails (not valid gzip), a more informative error.
-        let mut decoder = GzDecoder::new(bytes);
+        const MAX_DECOMPRESSED: u64 = 50 * 1024 * 1024;
+        let mut decoder = GzDecoder::new(std::io::Cursor::new(bytes).take(MAX_DECOMPRESSED));
         let mut out = Vec::new();
         match decoder.read_to_end(&mut out) {
-            Ok(_) => std::str::from_utf8(&out)?.to_string(),
+            Ok(_) => {
+                if out.len() as u64 > MAX_DECOMPRESSED {
+                    return Err(RawError::NoHeaderDelimiter);
+                }
+                std::str::from_utf8(&out)?.to_string()
+            }
             Err(_) => return Err(RawError::NoHeaderDelimiter),
         }
     };

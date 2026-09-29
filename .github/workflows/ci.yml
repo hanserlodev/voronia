@@ -30,8 +30,21 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Cargo audit (RUSTSEC)
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
+      - name: Cargo deny
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny check advisories bans licenses sources
+
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+
       - name: Clippy (deny warnings)
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
 
       - name: Tests
         run: cargo test --workspace --locked

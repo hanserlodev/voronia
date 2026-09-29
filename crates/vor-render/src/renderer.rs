@@ -906,7 +906,7 @@ impl Renderer {
         let msaa_view = self
             .msaa_view
             .as_ref()
-            .expect("msaa_view present during normal use");
+            .ok_or_else(|| RenderError::SurfaceAcquire("msaa_view missing".to_string()))?;
 
         let mut encoder = self
             .device

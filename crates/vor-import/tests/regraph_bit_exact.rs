@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Bit-exact test: `re_graph` Rust vs `reGraph` JS (main.js:1157-1209).
 //!
 //! Fixture (`regraph_h50_t2_grid_2000x2000_c10k_seed_861039636_selfref.json`):

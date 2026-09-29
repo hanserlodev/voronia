@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! Verificación A — cross-consistency de atributos con producción FMG (mapa real de Sorvik,
 //! azgaar.github.io v1.138.0, exportado el 24 Jul 2026).
 //!
