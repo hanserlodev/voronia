@@ -26,6 +26,12 @@ pub struct Burg {
     /// Population in "points" (`f32`; 1 pt = 1000 people by default).
     #[serde(default)]
     pub population: f32,
+    /// Accumulated cash balance from production/trade (FMG `burg.treasury`).
+    #[serde(default)]
+    pub treasury: f32,
+    /// Gross product from the last production run (FMG `burg.product`).
+    #[serde(default)]
+    pub product: f32,
     /// Burg's culture type (same enum as `Culture`).
     #[serde(default)]
     pub kind: CultureType,
@@ -85,6 +91,8 @@ impl Burg {
             state: 0,
             feature: 0,
             population: 0.0,
+            treasury: 0.0,
+            product: 0.0,
             kind: CultureType::Generic,
             coat_of_arms: CoatOfArms::default(),
             is_capital: false,

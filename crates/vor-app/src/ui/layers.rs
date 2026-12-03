@@ -53,7 +53,7 @@ impl Preset {
     }
 
     fn apply(&self, f: &mut LayerFlags) {
-        *f = LayerFlags::default();
+        *f = LayerFlags::none();
         // 1:1 with FMG getDefaultPresets() (public/modules/ui/layers.js:7-124).
         // toggleVignette/toggleMilitary/toggleEmblems have no Voronia flag
         // (vignette intentionally not ported, military/emblems deferred) — ignored.

@@ -4,6 +4,23 @@ Todas las versiones notables de Voronia se documentan en este archivo. El format
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+Generación procedural nativa completa, economía/rutas/animación de comercio, corrección de paridad visual e hidrológica de ríos, y herramientas funcionales de edición en UI.
+
+### Added
+
+- Generación procedural nativa (`vor-sim::worldgen`, `vor-app::worldgen`, `vor --generate`) con 14 plantillas de heightmap, clima, biomas, hidrología, culturas, estados, provincias, religiones, burgs, 43 namebases Markov, rutas (Urquhart + Dijkstra), 71 bienes, mercados y deals.
+- Animación de comercio (`vor-render::trade_animation`) con lotes de deals y marcadores en movimiento sobre `cells.routes`.
+- Undo/redo por snapshots (20 pasos, `Ctrl+Z` / `Ctrl+Y`) y rebuild automático del estado GPU tras ediciones.
+- Edición de culturas y ríos (`vor-edit::culture`, `vor-edit::river`), pinceles de terreno y fronteras (`vor-edit::brush`), alta/baja de burgs, regeneración parcial y pestañas `Tools` / `Options` / `Info` funcionales.
+
+### Fixed
+
+- Render de ríos (`vor-render::river`, `svg_export`): usa `offset` directamente en píxeles de mapa como en FMG (`getRiverPath`), en lugar de `get_width(offset) / distance_scale`.
+- Hidrología nativa (`vor-sim::river`): `cell_path` ordenado de fuente a desembocadura incluyendo celdas de confluencia/boca, `parent_river` y diferenciación de `width_factor` entre cauce principal y afluentes.
+- Preset inicial alineado con FMG (`Political map`) y `Preset::apply` limpio desde `LayerFlags::none()`.
+
 ## [0.3.0] - 2026-08-16
 
 Paridad ampliada de Human Geography y primeras capas económicas tipadas.

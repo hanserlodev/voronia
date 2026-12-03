@@ -50,6 +50,9 @@ pub struct State {
     /// Political expansion multiplier.
     #[serde(default)]
     pub expansionism: f32,
+    /// Sales tax rate applied to burg sales in this state (0..1).
+    #[serde(default)]
+    pub sales_tax: f32,
     /// Total area in pixels².
     #[serde(default)]
     pub area_px: u32,
@@ -103,6 +106,7 @@ impl State {
             culture: 0,
             kind: CultureType::Generic,
             expansionism: 0.0,
+            sales_tax: 0.1,
             area_px: 0,
             burg_count: 0,
             cell_count: 0,

@@ -837,8 +837,9 @@ Relative effort estimates (S/M/L/XL), not a fixed schedule — depends on real a
 - [x] egui panels: layers, entity inspector, export options.
 - [x] Basic entity attribute editing (rename, recolor).
 
-### Phase 6 — Advanced editing · `L`
-- [ ] Undo/redo (Command pattern).
+### Phase 6 — Advanced editing · `L` 🚧 IN PROGRESS
+- [x] Undo/redo (snapshot-based, 20 steps, Ctrl+Z / Ctrl+Y).
+- [x] Mesh refresh after edits (full GPU-state reload; in-place layer updates pending).
 - [ ] Terrain editing brush.
 - [ ] Manual border editing (reassign cells).
 - [ ] River editor.
@@ -847,13 +848,13 @@ Relative effort estimates (S/M/L/XL), not a fixed schedule — depends on real a
 
 Detailed work plan for the current stage: [`docs/plans/human-geography-parity.md`](human-geography-parity.md).
 
-- [ ] Heightmap (templates + noise) — render parity done (isoline bands, real height units); native generation pending.
+- [x] Heightmap (templates + noise) — native port of FMG's `HeightmapGenerator` with all 14 templates in `vor-sim::heightmap` (same step order, same `Alea` stream and `Uint8Array` truncation points). Feeds `vor-app::worldgen` / `vor --generate`.
 - [x] Hydrology (rivers, lakes) — complete native port in `vor-sim` (depressions, lakes, flux, width, meander, confluences) + bit-exact coastline rendering.
-- [ ] Climate (temperature, precipitation) → biomes — render parity done (temperature/precipitation/ice/lakes layers); native generation pending.
-- [ ] Cultures (expansion + namebases) — expansion ported natively and validated; namebases pending.
-- [ ] States/burgs/provinces (expansion, scoring, capitals) — states & provinces expansion ported natively and validated; burgs generation, names, poles and labels pending.
-- [ ] Religions — expansion ported natively and validated; names and exact `passageCost` pending.
-- [ ] Routes + economy (goods) — routes/goods/markets/deals typed models + initial render done; native generation of routes, goods production, markets and trade simulation pending.
+- [x] Climate (temperature, precipitation) → biomes — native port of `calculateTemperatures`, `generatePrecipitation` and `Biomes.define/getDefault` (latitude bands, winds, orographic lift, moisture × temperature matrix).
+- [x] Cultures (expansion + namebases) — expansion ported natively and validated; Azgaar's 43 namebases + Markov generator ported (`vor-sim::namegen`).
+- [x] States/burgs/provinces (expansion, scoring, capitals) — states & provinces expansion ported natively; native `rankCells` + burg generation (capitals/towns) and state/province names. Label poles use a discrete pole of inaccessibility (BFS from the territory border); COA still pending.
+- [x] Religions — expansion ported natively and validated; named with the culture namebase. Exact `passageCost` (route-aware) still pending.
+- [x] Routes + economy (goods) — native `Routes.generate` (Urquhart graph + Dijkstra land/water costs), `Goods.generate` (71-good catalog + distribution DSL), rural/urban production, `Markets.generate` (centers, territories, stocks, prices) and global trade deals. The manufacturing planner implements FMG's worker loop (demand targets/coverage, recipe scoring, market buys/sells, burg treasury/product); recursive sub-plans and per-state taxes are simplified. Trade animation is implemented (`vor-render::trade_animation`, frame-based markers over `cells.routes`).
 - [ ] Military/diplomacy (optional within this phase, can be deferred).
 
 ### Phase 8 — Extensions beyond Azgaar · `XL` (progressive selection, not all at once)

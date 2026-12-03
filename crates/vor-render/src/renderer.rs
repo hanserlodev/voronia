@@ -196,7 +196,12 @@ impl Renderer {
         size: (u32, u32),
         format: wgpu::TextureFormat,
     ) -> Self {
-        let msaa_count = 4;
+        // `VOR_MSAA=1` disables MSAA (much faster on weak GPUs); default 4x.
+        let msaa_count = std::env::var("VOR_MSAA")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|c| (1..=8).contains(c))
+            .unwrap_or(4);
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -667,7 +672,9 @@ impl Renderer {
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("vor-layer-{idx}-vbo")),
                 contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
+                // COPY_DST allows per-frame updates (trade markers) without
+                // reallocating the buffer.
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
         let index_buf = self
             .device
@@ -820,7 +827,9 @@ impl Renderer {
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(&format!("vor-layer-{idx}-vbo")),
                 contents: bytemuck::cast_slice(&mesh.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
+                // COPY_DST allows per-frame updates (trade markers) without
+                // reallocating the buffer.
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
         let index_buf = self
             .device
@@ -832,6 +841,28 @@ impl Renderer {
         layer.vertex_buf = Some(vertex_buf);
         layer.index_buf = Some(index_buf);
         layer.index_count = mesh.indices.len() as u32;
+    }
+
+    /// Rewrites the vertex buffer of an existing layer without reallocating.
+    ///
+    /// Used by per-frame animations (trade markers): the layer is created once
+    /// with a fixed vertex count and only its positions/colors change.
+    pub fn write_layer_vertices(&mut self, layer_idx: usize, vertices: &[HeightmapVertex]) {
+        if layer_idx == 0 {
+            return;
+        }
+        let Some(layer) = self.layers.get_mut(layer_idx - 1) else {
+            return;
+        };
+        let Some(buffer) = layer.vertex_buf.as_ref() else {
+            return;
+        };
+        let bytes = std::mem::size_of_val(vertices) as u64;
+        if bytes > buffer.size() {
+            return;
+        }
+        self.queue
+            .write_buffer(buffer, 0, bytemuck::cast_slice(vertices));
     }
 
     /// Replaces the buffers of an existing line layer (used by layers whose

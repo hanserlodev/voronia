@@ -426,6 +426,7 @@ pub fn parse_states(slot14: Option<&str>) -> Result<Vec<State>, CatalogError> {
             culture: s.culture,
             kind,
             expansionism: s.expansionism,
+            sales_tax: 0.1,
             area_px: s.area,
             burg_count: s.burgs,
             cell_count: s.cells,
@@ -477,6 +478,12 @@ pub struct BurgRaw {
     pub port: u8,
     #[serde(default)]
     pub population: f32,
+    #[serde(default)]
+    pub treasury: f32,
+    #[serde(default)]
+    pub product: f32,
+    #[serde(default)]
+    pub plaza: u8,
     #[serde(rename = "type", default)]
     pub kind_str: String,
     #[serde(default)]
@@ -525,12 +532,14 @@ pub fn parse_burgs(slot15: Option<&str>) -> Result<Vec<Burg>, CatalogError> {
             state: b.state,
             feature: b.feature,
             population: b.population,
+            treasury: b.treasury,
+            product: b.product,
             kind,
             coat_of_arms: vor_core::entities::coat_of_arms::CoatOfArms::default(),
             is_capital: b.capital != 0,
             port_feature: (b.port != 0).then_some(b.feature),
             has_citadel: b.citadel != 0,
-            has_plaza: false,
+            has_plaza: b.plaza != 0,
             has_shanty: b.shanty != 0,
             has_temple: b.temple != 0,
             has_walls: b.walls != 0,

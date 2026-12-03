@@ -39,8 +39,8 @@ pub struct LayerFlags {
     pub scale_bar: bool,
 }
 
-impl Default for LayerFlags {
-    fn default() -> Self {
+impl LayerFlags {
+    pub fn none() -> Self {
         Self {
             texture: false,
             heightmap: false,
@@ -48,8 +48,8 @@ impl Default for LayerFlags {
             cells: false,
             grid: false,
             coordinates: false,
-            lakes: true,
-            rivers: true,
+            lakes: false,
+            rivers: false,
             temperature: false,
             precipitation: false,
             ice: false,
@@ -70,9 +70,27 @@ impl Default for LayerFlags {
             borders_culture: false,
             markers: false,
             rulers: false,
-            labels: true,
+            labels: false,
             wind_rose: false,
+            scale_bar: false,
+        }
+    }
+}
+
+impl Default for LayerFlags {
+    /// Default startup preset matching FMG's Political map.
+    fn default() -> Self {
+        Self {
+            borders_state: true,
+            burgs: true,
+            ice: true,
+            labels: true,
+            lakes: true,
+            rivers: true,
+            routes: true,
             scale_bar: true,
+            states: true,
+            ..Self::none()
         }
     }
 }
@@ -566,13 +584,7 @@ mod tests {
     /// toggle is off (FMG has no Layers toggle for `#coastline`).
     #[test]
     fn draw_sequence_always_contains_landmass() {
-        let flags = LayerFlags {
-            lakes: false,
-            rivers: false,
-            wind_rose: false,
-            scale_bar: false,
-            ..LayerFlags::default()
-        };
+        let flags = LayerFlags::none();
         let ids = dyn_ids();
         let seq = flags.draw_sequence(&ids, &opts(false));
         assert_eq!(
@@ -589,13 +601,7 @@ mod tests {
     /// (scale > 1.5), but the strokes themselves are always drawn.
     #[test]
     fn draw_sequence_coastline_respects_shadow_option() {
-        let flags = LayerFlags {
-            lakes: false,
-            rivers: false,
-            wind_rose: false,
-            scale_bar: false,
-            ..LayerFlags::default()
-        };
+        let flags = LayerFlags::none();
         let ids = dyn_ids();
         let seq = flags.draw_sequence(&ids, &opts(true));
         assert_eq!(

@@ -19,6 +19,100 @@ use crate::prng::Alea;
 pub mod delaunay;
 pub mod voronoi;
 
+/// A freshly generated grid (jittered points + Voronoi topology), used by the
+/// native generator in `vor-app`.
+pub struct BuiltGrid {
+    pub grid: vor_core::Grid,
+    pub voronoi: voronoi::Voronoi,
+}
+
+/// Builds a complete `Grid` from scratch: `place_points` → Delaunay → Voronoi.
+///
+/// This is the native-generation counterpart of the geometry reconstruction the
+/// loader performs for imported `.map` files, so both paths share the exact same
+/// bit-exact primitives.
+pub fn build_grid(width: u32, height: u32, cells_desired: u32, seed: &str) -> BuiltGrid {
+    use crate::geometry::delaunay::from_pairs;
+    use crate::geometry::voronoi::calculate_voronoi;
+
+    let placed = place_points(width as f64, height as f64, cells_desired, seed);
+    let points_n = placed.points.len();
+    let all_points: Vec<[f64; 2]> = placed
+        .points
+        .iter()
+        .cloned()
+        .chain(placed.boundary.iter().cloned())
+        .collect();
+    let delaunay = from_pairs(&all_points);
+    let voronoi = calculate_voronoi(&delaunay, &all_points, points_n as u32);
+
+    let vertices = vor_core::voronoi::VoronoiVertices {
+        positions: voronoi
+            .vertices
+            .p
+            .iter()
+            .map(|p| [p[0] as f32, p[1] as f32])
+            .collect(),
+        adjacent_cells: voronoi
+            .vertices
+            .c
+            .iter()
+            .map(|c| [c[0] as i32, c[1] as i32, c[2] as i32])
+            .collect(),
+        adjacent_vertices: voronoi
+            .vertices
+            .v
+            .iter()
+            .map(|v| {
+                [
+                    if v[0] == delaunay::EMPTY {
+                        -1
+                    } else {
+                        v[0] as i32
+                    },
+                    if v[1] == delaunay::EMPTY {
+                        -1
+                    } else {
+                        v[1] as i32
+                    },
+                    if v[2] == delaunay::EMPTY {
+                        -1
+                    } else {
+                        v[2] as i32
+                    },
+                ]
+            })
+            .collect(),
+        cell_rings: voronoi.cells.v.clone(),
+        cell_neighbors: voronoi.cells.c.clone(),
+        cell_border: voronoi.cells.b.clone(),
+    };
+
+    let grid = vor_core::Grid {
+        cells_desired,
+        spacing: placed.spacing as f32,
+        cells_x: placed.cells_x,
+        cells_y: placed.cells_y,
+        width: width as f32,
+        height: height as f32,
+        points: placed
+            .points
+            .iter()
+            .map(|p| [p[0] as f32, p[1] as f32])
+            .collect(),
+        boundary: placed
+            .boundary
+            .iter()
+            .map(|p| [p[0] as f32, p[1] as f32])
+            .collect(),
+        cells: vor_core::cells::GridCells::default(),
+        vertices,
+        features: Vec::new(),
+    };
+
+    BuiltGrid { grid, voronoi }
+}
+
 /// Product of `place_points` — the grid fields before Voronoi.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedGrid {

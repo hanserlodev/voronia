@@ -24,4 +24,15 @@ pub enum EditError {
     /// The provided name is empty.
     #[error("empty name not allowed for {what} id={id}")]
     EmptyName { what: &'static str, id: u16 },
+
+    /// Invalid numeric value (e.g. width factor <= 0).
+    #[error("invalid {what} value: {value}")]
+    InvalidValue { what: &'static str, value: f32 },
+
+    /// Invalid or unsuitable pack cell for editing.
+    #[error("cell #{cell_id} {reason}")]
+    InvalidCell {
+        cell_id: usize,
+        reason: &'static str,
+    },
 }

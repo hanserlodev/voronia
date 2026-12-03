@@ -73,8 +73,8 @@ fn pack_feature_ids_resolve_to_grid_feature_catalog() {
         "grid.features catalog must be populated"
     );
 
-    for p in 0..pack.cells.feature_id.len() {
-        let fid = pack.cells.feature_id[p] as u32;
+    for (p, &feature_id) in pack.cells.feature_id.iter().enumerate() {
+        let fid = feature_id as u32;
         assert!(
             known_ids.contains(&fid),
             "pack {p}: feature_id {fid} not in grid.features catalog"

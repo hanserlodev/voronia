@@ -69,6 +69,7 @@ pub mod temperature;
 pub mod text;
 pub mod texture;
 pub mod trade;
+pub mod trade_animation;
 pub mod water_gap;
 pub mod zone_layer;
 

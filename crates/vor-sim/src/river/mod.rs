@@ -43,9 +43,9 @@ impl RiverGenerator {
         let mut h = hydrology::alter_heights(pack);
         hydrology::define_lake_climate(pack, &h, grid);
         hydrology::resolve_depressions(pack, &mut h);
-        hydrology::drain_water(pack, &mut h, grid);
+        let drain = hydrology::drain_water(pack, &mut h, grid);
 
-        let mut new_rivers = Self::define_rivers(pack, &h);
+        let mut new_rivers = Self::define_rivers(pack, &h, &drain);
         Self::calculate_confluence_flux(pack, &h);
 
         if allow_erosion {
@@ -61,48 +61,63 @@ impl RiverGenerator {
         all
     }
 
-    fn define_rivers(pack: &Pack, _h: &[f32]) -> Vec<River> {
+    fn define_rivers(pack: &Pack, _h: &[f32], drain: &hydrology::DrainResult) -> Vec<River> {
         let cells = &pack.cells;
         let n = cells.len();
-        let mut river_cells: Vec<Vec<u32>> = Vec::new();
-        for i in 0..n {
-            let rid = cells.river[i];
-            if rid == 0 {
-                continue;
-            }
-            let idx = rid as usize;
-            if idx >= river_cells.len() {
-                river_cells.resize(idx + 1, Vec::new());
-            }
-            river_cells[idx].push(i as u32);
-        }
 
-        let _modifier = ((n as f32) / 10000.0).powf(0.25);
-        let default_wf = width::rn(1.0 / ((n as f32) / 10000.0).powf(0.25), 2);
+        let default_wf = width::rn(1.0 / ((n as f32).max(1.0) / 10000.0).powf(0.25), 2);
         let main_wf = default_wf * 1.2;
 
+        let resolve_basin = |mut rid: u16| -> u16 {
+            for _ in 0..64 {
+                match drain.river_parents.get(rid as usize).copied().flatten() {
+                    Some(p) if p != rid && p != 0 => rid = p,
+                    _ => break,
+                }
+            }
+            rid
+        };
+
         let mut rivers: Vec<River> = Vec::new();
-        for (rid, cells_list) in river_cells.iter().enumerate().skip(1) {
+        for (rid, cells_list) in drain.rivers_data.iter().enumerate().skip(1) {
             if cells_list.len() < 3 {
                 continue;
             }
             let source = cells_list[0];
             let mouth = cells_list[cells_list.len() - 2];
             let discharge = cells.flux[mouth as usize] as f32;
-            let width_factor = main_wf;
+            let parent_river = drain.river_parents.get(rid).copied().flatten();
+            let is_main_stem = parent_river.is_none() || parent_river == Some(rid as u16);
+            let width_factor = if is_main_stem { main_wf } else { default_wf };
+            let basin_id = resolve_basin(rid as u16);
             let source_width = width::get_source_width(cells.flux[source as usize] as f32);
             let point_count = cells_list.len();
             let offset = width::get_offset(discharge, point_count, width_factor, source_width);
             let width_km = width::get_width(offset);
-            let length_km = 0.0;
+            let length_km: f32 = cells_list
+                .windows(2)
+                .map(|pair| {
+                    let a = pack
+                        .points
+                        .get(pair[0] as usize)
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
+                    let b = pack
+                        .points
+                        .get(pair[1] as usize)
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
+                    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+                })
+                .sum();
 
             rivers.push(River {
                 id: rid as u16,
                 name: String::new(),
                 source_cell: source,
                 mouth_cell: mouth,
-                parent_river: None,
-                basin_id: rid as u16,
+                parent_river,
+                basin_id,
                 discharge_m3s: discharge,
                 length_km,
                 width_km,

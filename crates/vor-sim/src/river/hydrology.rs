@@ -175,10 +175,18 @@ pub fn detect_close_lakes(pack: &Pack, h: &[f32]) -> Vec<bool> {
     closed
 }
 
-pub fn drain_water(pack: &mut Pack, h: &mut [f32], grid: &Grid) {
+pub struct DrainResult {
+    pub rivers_data: Vec<Vec<u32>>,
+    pub river_parents: Vec<Option<u16>>,
+}
+
+pub fn drain_water(pack: &mut Pack, h: &mut [f32], grid: &Grid) -> DrainResult {
     let n = pack.cells.len();
     if n == 0 {
-        return;
+        return DrainResult {
+            rivers_data: vec![Vec::new()],
+            river_parents: vec![None],
+        };
     }
     if pack.cells.flux.is_empty() {
         pack.cells.flux = vec![0u16; n];
@@ -193,7 +201,8 @@ pub fn drain_water(pack: &mut Pack, h: &mut [f32], grid: &Grid) {
     let modifier = ((n as f32) / 10000.0).powf(0.25);
 
     let mut river_next: u16 = 1;
-    let mut river_parents: Vec<Option<u16>> = Vec::new();
+    let mut rivers_data: Vec<Vec<u32>> = vec![Vec::new()];
+    let mut river_parents: Vec<Option<u16>> = vec![None];
 
     let prec: Vec<u16> = (0..n)
         .map(|i| {
@@ -206,8 +215,7 @@ pub fn drain_water(pack: &mut Pack, h: &mut [f32], grid: &Grid) {
         })
         .collect();
 
-    // Lake outlet map: cell_id -> lake outlet river_id
-    // Precompute lake out_cells
+    // Lake outlet map: cell_id -> lake feature_id
     let mut lake_out_cells: Vec<Option<u32>> = vec![None; n];
     for feat in pack.features.iter() {
         if feat.kind == FeatureType::Lake && !feat.closed {
@@ -244,39 +252,29 @@ pub fn drain_water(pack: &mut Pack, h: &mut [f32], grid: &Grid) {
                     }
                 }
                 if let Some(lc) = lake_cell {
-                    let lake_flux =
-                        (lake_feat.entering_flux - 0.0/*evap omitted for now*/).max(0.0) as u16;
-                    pack.cells.flux[lc] =
-                        (pack.cells.flux[lc] as f32 + lake_flux as f32).min(u16::MAX as f32) as u16;
-                    if pack.cells.river[lc] == 0 {
-                        pack.cells.river[lc] = river_next;
+                    let lake_flux = lake_feat.entering_flux.max(0.0) as u16;
+                    pack.cells.flux[i] =
+                        (pack.cells.flux[i] as f32 + lake_flux as f32).min(u16::MAX as f32) as u16;
+                    if pack.cells.river[i] == 0 && pack.cells.flux[i] >= MIN_FLUX_TO_FORM_RIVER {
+                        let rid = river_next;
                         river_next += 1;
-                    }
-                    // Flow down from lake outlet
-                    let mut min_h = h[i];
-                    let mut down = i;
-                    if let Some(neighbors) = pack.cells.adjacency.get(i) {
-                        for &n in neighbors {
-                            let n = n as usize;
-                            if n < h.len() && h[n] < min_h {
-                                min_h = h[n];
-                                down = n;
-                            }
-                        }
-                    }
-                    if down != i {
-                        flow_down(&mut pack.cells, h, down, i);
+                        pack.cells.river[i] = rid;
+                        rivers_data.resize(rid as usize + 1, Vec::new());
+                        river_parents.resize(rid as usize + 1, None);
+                        rivers_data[rid as usize].push(lc as u32);
+                        rivers_data[rid as usize].push(i as u32);
                     }
                 }
             }
         }
 
         if pack.cells.flux[i] >= MIN_FLUX_TO_FORM_RIVER && pack.cells.river[i] == 0 {
-            pack.cells.river[i] = river_next;
-            if river_next as usize >= river_parents.len() {
-                river_parents.resize(river_next as usize + 1, None);
-            }
+            let rid = river_next;
             river_next += 1;
+            pack.cells.river[i] = rid;
+            rivers_data.resize(rid as usize + 1, Vec::new());
+            river_parents.resize(rid as usize + 1, None);
+            rivers_data[rid as usize].push(i as u32);
         }
 
         // Find downhill
@@ -292,27 +290,63 @@ pub fn drain_water(pack: &mut Pack, h: &mut [f32], grid: &Grid) {
             }
         }
         if down != i && h[i] > h[down] {
-            flow_down(&mut pack.cells, h, down, i);
+            flow_down(
+                &mut pack.cells,
+                h,
+                down,
+                i,
+                &mut rivers_data,
+                &mut river_parents,
+            );
         }
+    }
+
+    DrainResult {
+        rivers_data,
+        river_parents,
     }
 }
 
-fn flow_down(cells: &mut PackCells, h: &[f32], to_cell: usize, from_cell: usize) {
+fn flow_down(
+    cells: &mut PackCells,
+    h: &[f32],
+    to_cell: usize,
+    from_cell: usize,
+    rivers_data: &mut [Vec<u32>],
+    river_parents: &mut [Option<u16>],
+) {
     let from_flux = cells.flux[from_cell];
     let from_river = cells.river[from_cell];
-    let to_flux = cells.flux[to_cell].saturating_sub(cells.confluence[to_cell]);
-    let to_river = cells.river[to_cell];
 
-    if to_river != 0 {
-        if from_flux > to_flux {
-            cells.confluence[to_cell] =
-                cells.confluence[to_cell].saturating_add(cells.flux[to_cell]);
-            cells.river[to_cell] = from_river;
+    if from_river != 0 {
+        if to_cell < h.len() && h[to_cell] < 20.0 {
+            // Reached ocean or lake: record mouth water cell
+            rivers_data[from_river as usize].push(to_cell as u32);
         } else {
-            cells.confluence[to_cell] = cells.confluence[to_cell].saturating_add(from_flux);
+            let to_flux = cells.flux[to_cell].saturating_sub(cells.confluence[to_cell]);
+            let to_river = cells.river[to_cell];
+
+            if to_river != 0 {
+                if from_flux > to_flux {
+                    cells.confluence[to_cell] =
+                        cells.confluence[to_cell].saturating_add(cells.flux[to_cell]);
+                    cells.river[to_cell] = from_river;
+                    if let Some(p) = river_parents.get_mut(to_river as usize) {
+                        *p = Some(from_river);
+                    }
+                    rivers_data[from_river as usize].push(to_cell as u32);
+                } else {
+                    cells.confluence[to_cell] = cells.confluence[to_cell].saturating_add(from_flux);
+                    if let Some(p) = river_parents.get_mut(from_river as usize) {
+                        *p = Some(to_river);
+                    }
+                    rivers_data[from_river as usize].push(to_cell as u32);
+                }
+            } else {
+                cells.river[to_cell] = from_river;
+                rivers_data[from_river as usize].push(to_cell as u32);
+            }
         }
-    } else {
-        cells.river[to_cell] = from_river;
     }
 
     if to_cell < h.len() && h[to_cell] >= 20.0 {

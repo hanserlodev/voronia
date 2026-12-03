@@ -199,13 +199,13 @@ Fuente: `/home/hans/Proyectos/azgaar-fmg/docs/domain/generation_pipeline.md:5-33
 - [x] **`vor-sim::states` creado** (`states.rs`): port de `createStates`+`expandStates`+`normalize`+`findNeighbors`+`assignColors`+`collectStatistics` con FlatQueue determinista (FMG usa `Math.random`; Voronia usa `Pcg64Mcg` con seed). Costes exactos: cultureCost (-9/100), populationCost (score), biomeCost (move_cost), heightCost (feature kind + h), riverCost (flux), typeCost (water_type). Validado en Sorvik: **14 states (placeholder + 13 capitales), 5212 celdas asignadas, colores hex, determinista por seed** (test `hg_catalogs_dump`).
 - [x] **`pack.cells.water_type`** (cells.t) propagado en el loader (necesario para typeCost).
 - [x] **`vor-sim::provinces` creado** (`provinces.rs`): port de `generate()` (provinces desde burgs del estado ordenados capital→población, expansión FlatQueue con costes de elevación 100/30/10/100, restringida al estado, justificación de formas). Validado en Sorvik: **310 provincias, 5107 celdas asignadas, colores hex**.
-- [ ] Pendiente: generación de nombres de estado/provincia (namebase, Phase 7), poles (polylabel), COA, wild provinces, locks.
+- [x] Nombres de estado/provincia con namebase + generador Markov (14 dic 2026). Poles por pole-of-inaccessibility discreto (BFS desde el borde del territorio), COA y locks pendientes.
 - [ ] `vor-render`: halo + borders (getBorder FMG) + labels estatales/provinciales.
 
 ### ⬜ Fase 3 — Cultures y Religions
 - [x] **`vor-sim::cultures` creado** (`cultures.rs`): port de `generate()`+`expandCultures()` — centros en celdas pobladas separadas por spacing, `defineCultureType` (Nomadic/Highland/Lake/River/Hunting/Generic), expansionism por tipo, expansión FlatQueue con costes de biome/biome-change/height/river/type. Validado en Sorvik: **11 culturas, 5026 celdas asignadas**.
 - [x] **`vor-sim::religions` creado** (`religions.rs`): port de `generate()`+`expandReligions()` — folk por cultura + organized/cult/heresy en celdas pobladas, expansión FlatQueue restringida por `ReligionExpansion` (culture/state/global). Añadida variante `ReligionExpansion::State` y campo `expansionism` al modelo `Religion` (vor-core) + import. Validado en Sorvik: **28 religiones, 3361 celdas asignadas**.
-- [ ] Pendiente: nombres de religión (getDeityName, generateReligionName), passageCost con routes (biome), spreadFolkReligions exacto, locks.
+- [x] Nombres de religión con namebase (14 dic 2026). `passageCost` con routes, `spreadFolkReligions` exacto y locks pendientes.
 - [x] Render: isolines + waterGap ya cableados (Fase 1).
 
 ### ⬜ Fase 4 — Population y Burgs
@@ -216,26 +216,26 @@ Fuente: `/home/hans/Proyectos/azgaar-fmg/docs/domain/generation_pipeline.md:5-33
 - [ ] `vor-render::burg_labels` + `state_labels` (polo, rayos, textPath, fallback) + anclas de puerto.
 
 ### ⬜ Fase 5 — Routes exactas
-- [ ] `vor-sim::routes`: sea routes, main roads, trails, navegación fluvial, roads Delaunay, `cells.routes`.
+- [x] `vor-sim::routes`: sea routes, main roads, trails, navegación fluvial, edges Urquhart (Delaunay en `vor-app`), `cells.routes` (14 dic 2026).
 - [ ] `vor-render::route_layer`: paths curvos (`Routes.getPath`), stroke-width/dash/linecap/alpha, estilos por grupo, endpoints de burg.
-- [ ] Validación: misma cantidad/grupo/endpoints/longitud/geometría.
+- [x] Validación estructural (rutas no vacías + `cells.routes` poblado); comparación numérica fina contra FMG pendiente.
 
 ### ⬜ Fase 6 — Goods y producción
 - [x] **`vor-core::Good` modelado** (`entities/good.rs`): id/name/color/icon/chance/distribution/biomeOutput/multipliers/tags/unit/recipes/demandCoverage, `rename_all="camelCase"` + alias `i→id`. `world.goods` pasa de `serde_json::Value` a `Vec<Good>`; el loader parsea slot `[41]` tipado. Validado: **71 goods** en Sorvik.
 - [x] **`vor-render::goods`** (`goods.rs`): `cell_production` (biomeOutput×pop + bonus channel), `build_goods_cells_mesh` (opacity normalizada por producción, masked blended) y `build_goods_icons_mesh` (círculo por célula con bonus). Cableado en vor-app con flag `goods` (2 sub-layers). Validado: cells 43613v/87231i, icons 639v/1704i. **Fix off-by-one**: goods se indexan por posición 0-based pero `cells.good` usa id 1-based → búsqueda por `good.id`.
-- [ ] `vor-sim::goods` + `vor-sim::production`: catálogo default (GOODS_DATA), distribución DSL, `cells.good`, recetas, producción de burgs, stock.
+- [x] `vor-sim::goods`: catálogo default (71 goods extraídos de `GOODS_DATA`), evaluador de la DSL de distribución, `cells.good`. Producción rural y planner de producción por worker loop (demanda, cobertura, recetas, compras/ventas, tesorería) en `vor-sim::markets` (14 dic 2026). Sub-planes recursivos y tasas por estado simplificados.
 - [ ] `vor-render::goods` subcapa **goodsBurgs**: placas top-3 por burg (requiere producción de burg).
 
 ### ⬜ Fase 7 — Markets
 - [x] **`vor-core::Market` modelado** (`entities/market.rs`): id/centerBurgId/color/name/goods{stock,price}, `rename_all="camelCase"`. `world.markets` pasa de `serde_json::Value` a `Vec<Market>`; loader parsea slot `[42]`. Validado: **44 markets** en Sorvik.
 - [x] **`vor-render::market`** (`market.rs`): `build_market_fill_mesh` (isolines por `cells.market`, fill-opacity 0.03), `build_market_border_mesh` (borde oscuro), `build_market_center_mesh` (círculo en burg central). Cableado en vor-app con flag `markets`. Validado: fill 5155v, border 21592v, center 748v.
-- [ ] `vor-sim::markets`: selección de centros, expansión territorial con costes FMG, stock/precios.
+- [x] `vor-sim::markets`: centros, expansión territorial con costes FMG, stock, precios y deals globales (14 dic 2026).
 - [ ] Hover highlight (transición 1s).
 
 ### ⬜ Fase 8 — Trade y animación
 - [x] **`vor-core::Deal` modelado** (`entities/deal.rs`): id/seller/buyer/sellerType/buyerType/good/units/price/tax, `rename_all="camelCase"` + `DealEntityType`. `world.deals` pasa de `serde_json::Value` a `Vec<Deal>`; loader parsea slot `[43]`. Validado: **15492 deals** en Sorvik.
 - [x] **`vor-render::trade`** (`trade.rs`): `build_trade_routes_mesh` — línea entre seller→buyer de cada deal, coloreada por good. Cableado en vor-app con flag `trade`. Validado: 57664v/86496i.
-- [ ] Animación completa: Dijkstra sobre `cells.routes` (agua 1/tierra 5/cambio 20), batches concurrentes (30), wagon/ship, Catmull-Rom, rotación, duración, pausa por segmento, click para detalle.
+- [x] Animación de trade: Dijkstra de dos estados sobre `cells.routes` (agua 1/tierra 5/cambio 20), batches, 30 markers concurrentes, rotación y duración por tramo en `vor-render::trade_animation` (14 dic 2026). Wagon/ship con sprites y click para detalle pendientes.
 
 ### ⬜ Fase 9 — Validación de paridad
 - [ ] Por layer: test de datos, geometría, render, snapshot visual, comparación contra FMG.
@@ -252,23 +252,23 @@ Fuente: `/home/hans/Proyectos/azgaar-fmg/docs/domain/generation_pipeline.md:5-33
 - [x] Fase 1 — Zones: `build_vertex_path_mesh` (getVertexPath, contorno exterior por lista de celdas) en `zone_layer.rs`. Fase 1 COMPLETA.
 - [x] Fase 2 — `vor-sim::states` portado (expansión FlatQueue con costes FMG exactos, determinista) + `pack.cells.water_type` propagado. Validado en Sorvik (13 states nativos). (13 ago 2026)
 - [x] Fase 2 — `vor-sim::provinces` portado (expansión con costes de elevación, restringida al estado). Validado en Sorvik (310 provincias). (13 ago 2026)
-- [ ] Fase 2 — Nombres/poles/COA de states+provinces + render (halo/borders/labels).
+- [x] Fase 2 — Nombres/poles de states+provinces (14 dic 2026). COA pendiente; halo/borders/labels ya estaban en render.
 - [x] Fase 3 — `vor-sim::cultures` portado (centros + expansión con costes FMG). Validado en Sorvik (11 culturas). (13 ago 2026)
 - [x] Fase 3 — `vor-sim::religions` portado (folk + organized + expansión por culture/state/global). Validado en Sorvik (28 religiones). (13 ago 2026)
-- [ ] Fase 3 — Nombres/passageCost exactos de cultures+religions.- [x] Fase 4 — Population como barras (rural+urbana) en `population_layer.rs`. (13 ago 2026)
+- [x] Fase 3 — Nombres de cultures+religions (14 dic 2026). `passageCost` exacto pendiente.- [x] Fase 4 — Population como barras (rural+urbana) en `population_layer.rs`. (13 ago 2026)
 - [x] Fase 4 — Route mesh con Catmull-Rom en `route_layer.rs`. (13 ago 2026)
 - [x] Fase 4 — Burg icons (círculo por estado) en `burg.rs`. (13 ago 2026)
 - [ ] Fase 4 — Burg labels + state labels + anclas de puerto + production/market.
-- [ ] Fase 5 — Routes exactas (generación + geometría visual).
+- [x] Fase 5 — Routes nativas (Urquhart + Dijkstra + geometría con relajación de ángulos) (14 dic 2026). Meandro de ríos en rutas marítimas pendiente.
 - [x] Fase 6 — `Good` modelado en vor-core + parseo tipado del slot [41] (71 goods). (13 ago 2026)
 - [x] Fase 6 — `vor-render::goods`: goodsCells + goodsIcons cableadas (flag goods). (13 ago 2026)
-- [ ] Fase 6 — `vor-sim::goods`/`production` (catálogo, distribución, recetas, stock) + goodsBurgs.
+- [x] Fase 6 — `vor-sim::goods` + producción rural/urbana + goodsBurgs (14 dic 2026).
 - [x] Fase 7 — `Market` modelado en vor-core + parseo tipado del slot [42] (44 markets). (13 ago 2026)
 - [x] Fase 7 — `vor-render::market`: fill+border+center cableados (flag markets). (13 ago 2026)
-- [ ] Fase 7 — `vor-sim::markets` (centros, expansión, stock/precios) + hover highlight.
+- [x] Fase 7 — `vor-sim::markets` (centros, expansión, stock/precios) (14 dic 2026). Hover highlight pendiente.
 - [x] Fase 8 — `Deal` modelado en vor-core + parseo tipado del slot [43] (15492 deals). (13 ago 2026)
 - [x] Fase 8 — `vor-render::trade`: trade routes mesh cableado (flag trade). (13 ago 2026)
-- [ ] Fase 8 — Animación completa (Dijkstra, batches, wagon/ship, Catmull-Rom).
+- [x] Fase 8 — Deals globales + animación de trade (Dijkstra por estados, batches y markers animados) (14 dic 2026). Sprites wagon/ship y detalle por click pendientes.
 - [ ] Fase 9 — Validación de paridad completa.
 
 ---

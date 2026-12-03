@@ -11,10 +11,10 @@ pub use about::show as about_tab;
 pub use footer::show as footer_bar;
 pub use info::show as info_tab;
 pub use layers::show as layers_tab;
-pub use modals::{export_modal, load_modal, new_map_modal, save_modal};
+pub use modals::{export_modal, load_modal, new_map_modal, save_modal, NewMapForm};
 pub use options::show as options_tab;
 pub use style::show as style_tab;
-pub use tools::show as tools_tab;
+pub use tools::{show as tools_tab, BrushMode, ToolState, ToolsContext};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabId {

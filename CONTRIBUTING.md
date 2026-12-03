@@ -5,6 +5,7 @@ Thanks for your interest in contributing. Voronia is a single-maintainer project
 ## Before you start
 
 - Read [`docs/plans/master-plan.md`](docs/plans/master-plan.md) (the master plan, in English) for architecture, data model, and phase roadmap.
+- Read [`docs/architecture.md`](docs/architecture.md) for the current crate/module map and pipelines, and [`docs/state.md`](docs/state.md) for what works and what is still missing.
 - Read [`docs/phases/phase-0-research.md`](docs/phases/phase-0-research.md) — it's the authoritative reference for how Azgaar works internally (PRNG, Delaunay/Voronoi, repack, `.map` format) and informs most Phase 1+ decisions.
 - The repository is currently a one-person effort; expect rough edges in `CONTRIBUTING.md` itself as things stabilize.
 
@@ -35,9 +36,11 @@ If you find a divergence and Azgaar's output looks "wrong" (e.g. integer truncat
 
 ## Tests
 
-- `cargo test` at the workspace root should pass on every commit.
-- `cargo build --workspace` should pass on every commit.
-- `cargo clippy --workspace -- -D warnings` is a stretch goal; aim for it but don't block trivial PRs on it.
+- `cargo test --workspace --locked` must pass on every commit.
+- `cargo build --workspace` must pass on every commit.
+- CI runs `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic`.
+  Treat both as required, not optional.
 
 ## Code style
 

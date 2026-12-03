@@ -427,6 +427,8 @@ mod tests {
             state: 0,
             feature: 0,
             population: 1.0,
+            treasury: 0.0,
+            product: 0.0,
             kind: Default::default(),
             coat_of_arms: Default::default(),
             is_capital: false,

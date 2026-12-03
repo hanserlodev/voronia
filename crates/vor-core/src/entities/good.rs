@@ -42,6 +42,9 @@ pub struct Good {
     /// Unit label ("pallet", ...).
     #[serde(default)]
     pub unit: String,
+    /// Base value/price (FMG `good.value`).
+    #[serde(default)]
+    pub value: f32,
     /// Alternative recipes for manufactured/hybrid goods: each recipe is a
     /// sparse `{goodId -> amount}` map producing 1 unit of this good.
     #[serde(default)]
@@ -72,6 +75,7 @@ impl Good {
             multipliers: serde_json::Value::Null,
             tags: Vec::new(),
             unit: String::new(),
+            value: 0.0,
             recipes: Vec::new(),
             demand_coverage: serde_json::Value::Null,
             visible: true,

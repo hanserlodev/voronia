@@ -19,19 +19,24 @@ Development version: **0.3.0**. See [`CHANGELOG.md`](CHANGELOG.md). The master p
 - **Phase 4 — `.vorn` format**: native binary serialization (bincode v1, versioned header) + autosave.
 - **Phase 5 — Editing UI**: egui interface, layer toggles, entity inspector, basic attribute editing (rename, recolor), PNG/SVG export.
 
-**In progress** — **Phase 7: native procedural generation**, tracked in detail in [`docs/plans/human-geography-parity.md`](docs/plans/human-geography-parity.md):
+**Current stage** — **Phase 7 (native procedural generation) largely complete**, tracked in detail in [`docs/phases/phase-7.md`](docs/phases/phase-7.md) and [`docs/plans/human-geography-parity.md`](docs/plans/human-geography-parity.md):
 
-- **River hydrology (complete)** — native port of Azgaar's rivers in `vor-sim`: depression resolving, lakes, flux accumulation, width, meander, confluences and downcutting.
-- **Bit-exact coastline rendering** — Azgaar's coastline pipeline (`simplify` → `clipPoly` → `fractalize` → `buildCoastlinePath`) reproduced point-exact, documented in [`docs/analysis/azgaar-coastline-parity.md`](docs/analysis/azgaar-coastline-parity.md).
-- **Human Geography & Economy parity** — deterministic native generation of states, provinces, cultures and religions using FMG's exact expansion costs; typed data models + initial render for goods, markets and trade deals; region isolines with landmask stencil, population bars, burg icons and Catmull-Rom routes.
+- **Native generation from scratch** — `vor --generate` (or the GUI **New** button) produces a complete world: heightmap with Azgaar's 14 templates, features, temperature, precipitation, biomes, rivers, cultures, states, provinces, religions, burgs, names, routes, goods, markets, production and trade deals. Same seed → same world.
+- **Economy** — 71-good catalog, market territories with FMG costs, worker-loop production with demand coverage and treasury, burg↔market and global deals.
+- **Routes** — Urquhart connection graph, land/water Dijkstra, river navigation, sea routes and `cells.routes`.
+- **Trade animation** — deal batches over the route graph, 30 concurrent wagon/ship markers with Catmull-Rom motion.
+- **Rendering** — full FMG layer parity (landmass, water & climate, biosphere, human geography, borders, overlay), curved state labels, stencil landmask, bit-exact coastlines.
+- **Editing foundation** — entity rename/recolor with full mesh refresh, snapshot undo/redo (`Ctrl+Z`/`Ctrl+Y`).
 
-**Next up**: procedural names & labels (states/provinces/burgs), exact route generation, market/trade simulation with animation — then **Phase 6 — Advanced editing** (brushes, manual borders, river editor).
+See [`docs/state.md`](docs/state.md) for the complete feature matrix and known gaps, and [`docs/architecture.md`](docs/architecture.md) for the code map.
+
+**Still to do**: advanced editing (terrain brush, manual borders, river editor), coats of arms, military/diplomacy, full JSON export, and fine parity work on river visuals and the production planner.
 
 ## Why
 
 - **Native performance**: GPU-accelerated pan/zoom designed for maps of hundreds of thousands of cells (target: 100k cells at 60 FPS).
 - **Bit-exact `.map` import**: regenerate Azgaar's grid + Voronoi topology deterministically from the seed embedded in a `.map` file, so all per-cell attributes line up with the correct geometry. No silent data loss.
-- **Editing**: entity inspector, rename/recolor, layer toggles today — with undo/redo, brushes and river editing on the roadmap (Phase 6).
+- **Editing**: entity inspector, rename/recolor, layer toggles, undo/redo today — with terrain brushes, manual borders and the river editor on the roadmap (Phase 6).
 - **Beyond Azgaar**: no practical cell-count ceiling, optional spherical projection, batch/headless generation via CLI, and native procedural generation instead of a web app.
 
 ## Building & running
@@ -46,6 +51,27 @@ Run the desktop viewer, passing any Azgaar `.map` file (a reference one is commi
 
 ```sh
 cargo run -p vor-cli -- crates/vor-import/tests/reference/Sorvik-2026-07-24-23-39.map
+```
+
+Generate a brand-new world natively (no `.map` needed) and open it:
+
+```sh
+cargo run -p vor-cli -- --generate --seed 42 --cells 10000
+# headless exports:
+cargo run -p vor-cli -- --generate --seed 42 --export-vorn
+cargo run -p vor-cli -- --generate --seed 42 --export-svg
+```
+
+`.vorn` files can also be opened directly (`vor generated-42.vorn`). In the GUI, the
+**New** button opens the native generation dialog (seed, size, cells, heightmap
+template).
+
+For smooth pan/zoom build in release mode (debug is ~3× slower); on weak GPUs set
+`VOR_MSAA=1` to disable 4× MSAA:
+
+```sh
+cargo run --release -p vor-cli -- --generate --seed 42
+VOR_MSAA=1 cargo run --release -p vor-cli -- --generate --seed 42
 ```
 
 Run the test suite (includes the bit-exact handshake tests against the real Azgaar map):

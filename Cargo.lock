@@ -2907,7 +2907,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vor-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2933,7 +2933,7 @@ dependencies = [
 
 [[package]]
 name = "vor-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "pollster",
@@ -2947,7 +2947,7 @@ dependencies = [
 
 [[package]]
 name = "vor-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2956,17 +2956,16 @@ dependencies = [
 
 [[package]]
 name = "vor-edit"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "thiserror 1.0.69",
- "tracing",
  "vor-core",
 ]
 
 [[package]]
 name = "vor-format"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bincode",
  "criterion",
@@ -2978,7 +2977,7 @@ dependencies = [
 
 [[package]]
 name = "vor-import"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "serde",
@@ -2989,13 +2988,12 @@ dependencies = [
 
 [[package]]
 name = "vor-render"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "fontdue",
  "glam",
  "glyphon",
- "image",
  "lyon",
  "pollster",
  "thiserror 1.0.69",
@@ -3007,14 +3005,13 @@ dependencies = [
 
 [[package]]
 name = "vor-sim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rand",
  "rand_pcg",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
- "tracing",
  "vor-core",
 ]
 

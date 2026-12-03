@@ -2,6 +2,7 @@
 mod png_export;
 mod svg_export;
 mod ui;
+pub mod worldgen;
 
 use egui_wgpu::Renderer as EguiRenderer;
 use std::path::PathBuf;
@@ -46,6 +47,7 @@ use vor_render::state_labels::{
 };
 use vor_render::state_layer::build_state_mesh;
 use vor_render::temperature::build_temperature_mesh;
+use vor_render::trade_animation::TradeAnimator;
 use vor_render::zone_layer::build_zone_hatch_mesh;
 use vor_render::{Camera, Renderer};
 use winit::application::ApplicationHandler;
@@ -79,6 +81,9 @@ pub fn run(cfg: ViewerConfig) -> Result<(), AppError> {
     let mut app = App {
         cfg: Some(cfg),
         state: None,
+        last_world: None,
+        undo_stack: Vec::new(),
+        redo_stack: Vec::new(),
     };
     event_loop
         .run_app(&mut app)
@@ -89,6 +94,10 @@ pub fn run(cfg: ViewerConfig) -> Result<(), AppError> {
 struct App {
     cfg: Option<ViewerConfig>,
     state: Option<State>,
+    /// Snapshot of the last committed world (for undo/redo).
+    last_world: Option<World>,
+    undo_stack: Vec<World>,
+    redo_stack: Vec<World>,
 }
 
 impl ApplicationHandler for App {
@@ -113,6 +122,7 @@ impl ApplicationHandler for App {
                 .expect("create_window"),
         );
 
+        self.last_world = Some(cfg.world.clone());
         let state = pollster::block_on(init_state(window, cfg));
         self.state = Some(state);
     }
@@ -123,11 +133,138 @@ impl ApplicationHandler for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        let Some(ref mut state) = self.state else {
+        let (pending, reload, undo, redo) = {
+            let Some(state) = self.state.as_mut() else {
+                return;
+            };
+            if let Err(e) = state.handle_window_event(event_loop, &event) {
+                tracing::error!("handle_window_event: {e}");
+            }
+            (
+                state.pending_new_map.take(),
+                state.reload_requested,
+                state.undo_requested,
+                state.redo_requested,
+            )
+        };
+
+        if let Some(request) = pending {
+            self.start_new_map(request);
+        } else if undo {
+            self.undo();
+        } else if redo {
+            self.redo();
+        } else if reload {
+            self.reload_state();
+        }
+    }
+}
+
+impl App {
+    /// Recreates the GPU state from the current world after an edit.
+    fn reload_state(&mut self) {
+        let Some(state) = self.state.as_ref() else {
             return;
         };
-        if let Err(e) = state.handle_window_event(event_loop, &event) {
-            tracing::error!("handle_window_event: {e}");
+        let world = state.world.clone();
+        if let Some(previous) = self.last_world.replace(world.clone()) {
+            if previous != world {
+                self.undo_stack.push(previous);
+                if self.undo_stack.len() > 20 {
+                    self.undo_stack.remove(0);
+                }
+                self.redo_stack.clear();
+            }
+        }
+        self.reload_with_world(world);
+    }
+
+    fn undo(&mut self) {
+        let Some(previous) = self.undo_stack.pop() else {
+            return;
+        };
+        if let Some(state) = self.state.as_ref() {
+            self.redo_stack.push(state.world.clone());
+        }
+        self.last_world = Some(previous.clone());
+        self.reload_with_world(previous);
+    }
+
+    fn redo(&mut self) {
+        let Some(next) = self.redo_stack.pop() else {
+            return;
+        };
+        if let Some(state) = self.state.as_ref() {
+            self.undo_stack.push(state.world.clone());
+        }
+        self.last_world = Some(next.clone());
+        self.reload_with_world(next);
+    }
+
+    /// Rebuilds the GPU state from `world` while preserving camera, layer flags
+    /// and selected tab.
+    fn reload_with_world(&mut self, world: World) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let window = state.window.clone();
+        let map_path = state.map_path.clone();
+        let camera = state.camera;
+        let layer_flags = state.layer_flags.clone();
+        let active_tab = state.active_tab;
+        let picked_cell = state.picked_cell;
+
+        let mesh = build_fractal_landmass_mesh(
+            &world.pack.vertices,
+            &world.pack.features,
+            world.grid.width,
+            world.grid.height,
+            |_feat| [1.0, 1.0, 1.0, 1.0],
+            &FractalSettings {
+                seed: worldgen::seed_number(&world.header.seed),
+                ..Default::default()
+            },
+        );
+        let cfg = ViewerConfig {
+            map_path,
+            world,
+            mesh,
+        };
+        self.state = None;
+        let mut new_state = pollster::block_on(init_state(window.clone(), cfg));
+        new_state.camera = camera;
+        new_state.layer_flags = layer_flags;
+        new_state.active_tab = active_tab;
+        new_state.picked_cell = picked_cell;
+        self.state = Some(new_state);
+        window.request_redraw();
+    }
+
+    /// Generates a new world and rebuilds the viewer state in place.
+    fn start_new_map(&mut self, request: worldgen::NewMapRequest) {
+        if self.state.is_none() {
+            return;
+        }
+
+        match worldgen::generate_world(&request) {
+            Ok(world) => {
+                if let Err(e) = worldgen::validate_world(&world) {
+                    tracing::error!("generated world is invalid: {e}");
+                    return;
+                }
+                tracing::info!(
+                    "generated new map (seed {}): {} cultures, {} states, {} burgs",
+                    world.header.seed,
+                    world.cultures.len().saturating_sub(1),
+                    world.states.len().saturating_sub(1),
+                    world.burgs.len().saturating_sub(1)
+                );
+                self.last_world = Some(world.clone());
+                self.undo_stack.clear();
+                self.redo_stack.clear();
+                self.reload_with_world(world);
+            }
+            Err(e) => tracing::error!("native generation failed: {e}"),
         }
     }
 }
@@ -154,6 +291,7 @@ struct State {
     autosave_interval: f32,
     last_autosave: Instant,
     edit_buffer: EditBuffer,
+    tool_state: ui::ToolState,
     dirty: bool,
     style_dirty: bool,
     active_tab: ui::TabId,
@@ -161,6 +299,9 @@ struct State {
     show_save_modal: bool,
     show_load_modal: bool,
     show_new_modal: bool,
+    /// "New Map" dialog fields + pending generation request.
+    new_map_form: ui::NewMapForm,
+    pending_new_map: Option<worldgen::NewMapRequest>,
     texture_name: String,
     /// FMG `data-x`/`data-y` paper shift, world units.
     texture_shift: [f32; 2],
@@ -207,6 +348,13 @@ struct State {
     letter_length: f32,
     text_system: Option<vor_render::TextSystem>,
 
+    /// Set when an edit needs a full mesh rebuild (the app recreates the GPU
+    /// state while preserving camera/layers).
+    reload_requested: bool,
+    undo_requested: bool,
+    redo_requested: bool,
+    /// Animated trade markers (`#tradeAnimation`).
+    trade_animator: TradeAnimator,
     /// Runtime-registered indices (lines + economy) for the FMG-ordered
     /// draw sequence.
     dyn_ids: vor_render::layers::DynamicLayerIds,
@@ -602,6 +750,7 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
 
     let river_mesh = build_river_mesh(
         &world.pack.points,
+        &world.pack.cells.flux,
         &world.rivers,
         world.settings.distance_scale,
         world.grid.width,
@@ -851,18 +1000,16 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         layer_market_center_idx
     );
 
-    // 6d. Trade routes — FMG `#tradeAnimation` (static approximation).
-    let trade_mesh = vor_render::trade::build_trade_routes_mesh(
-        &world.deals,
-        &world.burgs,
-        &world.markets,
-        &world.goods,
-    );
+    // 6d. Trade animation — FMG `#tradeAnimation`. The layer is created with a
+    // fixed marker pool and its vertex buffer is rewritten every frame.
+    const TRADE_MARKERS: usize = 30;
+    let trade_mesh = TradeAnimator::empty_mesh(TRADE_MARKERS);
     let layer_trade_idx = renderer.add_layer_mesh_blended(&trade_mesh);
+    let trade_animator = TradeAnimator::new(&world, TRADE_MARKERS);
     info!(
-        "trade routes mesh: {}v/{}i (layer {})",
-        trade_mesh.vertices.len(),
-        trade_mesh.indices.len(),
+        "trade animation: {} batches, {} marker slots (layer {})",
+        trade_animator.batch_count(),
+        TRADE_MARKERS,
         layer_trade_idx
     );
 
@@ -969,6 +1116,7 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         autosave_interval: 60.0,
         last_autosave: Instant::now(),
         edit_buffer,
+        tool_state: ui::ToolState::default(),
         dirty: false,
         style_dirty: false,
         texture_name,
@@ -1003,6 +1151,10 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         state_label_paths,
         letter_length,
         text_system,
+        reload_requested: false,
+        undo_requested: false,
+        redo_requested: false,
+        trade_animator,
         dyn_ids: vor_render::layers::DynamicLayerIds {
             cells_line: line_cells_idx,
             grid_line: line_grid_idx,
@@ -1039,6 +1191,8 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         show_save_modal: false,
         show_load_modal: false,
         show_new_modal: false,
+        new_map_form: ui::NewMapForm::default(),
+        pending_new_map: None,
     }
 }
 
@@ -1086,7 +1240,44 @@ impl State {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if *button == MouseButton::Left {
+                let shift_held = self.egui_ctx.input(|i| i.modifiers.shift);
+                if *button == MouseButton::Left
+                    && *state == ElementState::Pressed
+                    && shift_held
+                    && self.tool_state.brush_mode != ui::BrushMode::None
+                {
+                    let size = [
+                        self.window.inner_size().width as f32,
+                        self.window.inner_size().height as f32,
+                    ];
+                    let world_pos = self.camera.screen_to_world(self.cursor_screen, size);
+                    if let Some(cid) = pick_cell(world_pos, &self.world.pack.points) {
+                        let changed = match self.tool_state.brush_mode {
+                            ui::BrushMode::None => 0,
+                            ui::BrushMode::RaiseTerrain => vor_edit::paint_heightmap(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.brush_power,
+                            ),
+                            ui::BrushMode::LowerTerrain => vor_edit::paint_heightmap(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                -self.tool_state.brush_power,
+                            ),
+                            ui::BrushMode::PaintStateBorder => vor_edit::paint_state_border(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.target_state_id,
+                            ),
+                        };
+                        if changed > 0 {
+                            self.dirty = true;
+                        }
+                    }
+                } else if *button == MouseButton::Left {
                     self.pan_active = *state == ElementState::Pressed;
                     if self.pan_active {
                         self.pan_last = Some(self.cursor_screen);
@@ -1101,6 +1292,7 @@ impl State {
                     ];
                     let world = self.camera.screen_to_world(self.cursor_screen, size);
                     self.picked_cell = pick_cell(world, &self.world.pack.points);
+                    self.edit_buffer.selected_entity_id = None;
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1141,6 +1333,12 @@ impl State {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.last_frame = now;
         let fps = if dt > 0.0 { 1.0 / dt } else { 0.0 };
+
+        if self.layer_flags.trade {
+            let vertices = self.trade_animator.update(dt);
+            self.renderer
+                .write_layer_vertices(self.dyn_ids.trade, &vertices);
+        }
 
         let map_path = self.map_path.clone();
         let camera_center = self.camera.center;
@@ -1257,11 +1455,16 @@ impl State {
         let active_tab = &mut self.active_tab;
         let layer_flags = &mut self.layer_flags;
         let edit_buffer = &mut self.edit_buffer;
+        let tool_state = &mut self.tool_state;
         let dirty = &mut self.dirty;
         let show_export = &mut self.show_export_modal;
         let show_save = &mut self.show_save_modal;
         let show_load = &mut self.show_load_modal;
         let show_new = &mut self.show_new_modal;
+        let new_map_form = &mut self.new_map_form;
+        let pending_new_map = &mut self.pending_new_map;
+        let undo_requested = &mut self.undo_requested;
+        let redo_requested = &mut self.redo_requested;
         let autosave_enabled = &mut self.autosave_enabled;
         let camera = &mut self.camera;
         let renderer = &self.renderer;
@@ -1277,6 +1480,13 @@ impl State {
         let export_texture_shift = *texture_shift;
 
         let output = self.egui_ctx.run(raw_input, |ctx| {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z)) {
+                *undo_requested = true;
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Y)) {
+                *redo_requested = true;
+            }
+
             // Cell tooltip (Azgaar-style): small box under the cursor.
             if let Some(text) = &hover_text {
                 let painter = ctx.debug_painter();
@@ -1330,8 +1540,23 @@ impl State {
                     match *active_tab {
                         ui::TabId::Layers => ui::layers_tab(ui, layer_flags),
                         ui::TabId::Info => ui::info_tab(ui, picked_cell, world, edit_buffer, dirty),
-                        ui::TabId::Tools => ui::tools_tab(ui, world, dirty),
-                        ui::TabId::Options => ui::options_tab(ui),
+                        ui::TabId::Tools => ui::tools_tab(
+                            ui,
+                            ui::ToolsContext {
+                                world,
+                                dirty,
+                                undo_requested,
+                                redo_requested,
+                                tool_state,
+                                edit_buffer,
+                                active_tab,
+                                picked_cell,
+                                layer_flags,
+                                camera,
+                                mesh_bounds: (mesh_bounds_min, mesh_bounds_max),
+                            },
+                        ),
+                        ui::TabId::Options => ui::options_tab(ui, world, dirty),
                         ui::TabId::Style => ui::style_tab(
                             ui,
                             crate::ui::style::StyleState {
@@ -1412,7 +1637,9 @@ impl State {
                 ui::load_modal(ctx, show_load);
             }
             if *show_new {
-                ui::new_map_modal(ctx, show_new);
+                if let Some(request) = ui::new_map_modal(ctx, show_new, new_map_form) {
+                    *pending_new_map = Some(request);
+                }
             }
 
             // FMG `#scaleBar` (screen-space): white top line w2, dark bottom
@@ -1907,6 +2134,13 @@ impl State {
             );
         }
 
+        // Edits mutate the World data; rebuilding the GPU state is the simplest
+        // correct way to refresh every mesh/label. Camera/layers are preserved.
+        if self.dirty {
+            self.dirty = false;
+            self.reload_requested = true;
+        }
+
         // ---- Autosave ----
         if self.autosave_enabled {
             let elapsed = self.last_autosave.elapsed().as_secs_f32();
@@ -2263,9 +2497,83 @@ pub fn run_cli() -> anyhow::Result<()> {
 
     let args: Vec<String> = std::env::args().collect();
     let export_only = args.iter().any(|a| a == "--export-vorn");
+    let export_svg = args.iter().any(|a| a == "--export-svg");
+    let generate = args.iter().any(|a| a == "--generate" || a == "--new");
+
+    if generate {
+        let seed = arg_value(&args, "--seed").unwrap_or_default();
+        let width = arg_value(&args, "--width")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(1000);
+        let height = arg_value(&args, "--height")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(1000);
+        let cells = arg_value(&args, "--cells")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(10_000);
+        let template = arg_value(&args, "--template");
+
+        let request = worldgen::NewMapRequest {
+            seed: seed.clone(),
+            width,
+            height,
+            cells,
+            template,
+        };
+        info!(
+            "generating native map (seed={:?}, {width}x{height}, {cells} cells)",
+            if seed.is_empty() { "random" } else { &seed }
+        );
+        let world = worldgen::generate_world(&request)
+            .map_err(|e| anyhow::anyhow!("native generation: {e}"))?;
+        worldgen::validate_world(&world).map_err(|e| anyhow::anyhow!("invalid world: {e}"))?;
+        info!(
+            "generated: {} cultures, {} states, {} burgs, {} provinces, {} rivers, {} religions, {} goods, {} markets, {} deals ({} burg↔market)",
+            world.cultures.len() - 1,
+            world.states.len() - 1,
+            world.burgs.len() - 1,
+            world.provinces.len() - 1,
+            world.rivers.len(),
+            world.religions.len() - 1,
+            world.goods.len() - 1,
+            world.markets.len(),
+            world.deals.len(),
+            world
+                .deals
+                .iter()
+                .filter(|d| matches!(d.buyer_type, vor_core::entities::deal::DealEntityType::Burg))
+                .count()
+        );
+
+        if export_svg {
+            let svg_path = PathBuf::from(format!("generated-{}.svg", world.header.seed));
+            svg_export::export_svg(&world, &svg_path)
+                .map_err(|e| anyhow::anyhow!("save .svg: {e}"))?;
+            info!("exported: {}", svg_path.display());
+            return Ok(());
+        }
+
+        if export_only {
+            let vorn_path = PathBuf::from(format!("generated-{}.vorn", world.header.seed));
+            vor_format::save::save_world(&vorn_path, &world)
+                .map_err(|e| anyhow::anyhow!("save .vorn: {e}"))?;
+            info!("exported: {}", vorn_path.display());
+            return Ok(());
+        }
+
+        let mesh = worldgen::landmass_mesh(&world);
+        let cfg = ViewerConfig {
+            map_path: PathBuf::from(format!("generated-{}.map", world.header.seed)),
+            world,
+            mesh,
+        };
+        return run(cfg).map_err(|e| anyhow::anyhow!("viewer: {e}"));
+    }
 
     if args.len() < 2 {
-        anyhow::bail!("usage: vor <path-to-.map> [--export-vorn]");
+        anyhow::bail!(
+            "usage: vor <path-to-.map|.vorn> [--export-vorn]\n       vor --generate [--seed S] [--width N] [--height N] [--cells N] [--template NAME] [--export-vorn]"
+        );
     }
     let path_idx = args
         .iter()
@@ -2274,28 +2582,35 @@ pub fn run_cli() -> anyhow::Result<()> {
     let path = PathBuf::from(&args[path_idx]);
     info!("loading map: {}", path.display());
 
-    let bytes = std::fs::read(&path)?;
-    let raw =
-        vor_import::mapfile::raw::parse(&bytes).map_err(|e| anyhow::anyhow!("parse .map: {e}"))?;
-    let loaded = vor_import::mapfile::Loader::load(&raw)
-        .map_err(|e| anyhow::anyhow!("Loader::load: {e}"))?;
+    let world = if path.extension().is_some_and(|e| e == "vorn") {
+        let (world, _meta) =
+            vor_format::load::load(&path).map_err(|e| anyhow::anyhow!("load .vorn: {e}"))?;
+        world
+    } else {
+        let bytes = std::fs::read(&path)?;
+        let raw = vor_import::mapfile::raw::parse(&bytes)
+            .map_err(|e| anyhow::anyhow!("parse .map: {e}"))?;
+        vor_import::mapfile::Loader::load(&raw)
+            .map_err(|e| anyhow::anyhow!("Loader::load: {e}"))?
+            .world
+    };
 
     if export_only {
         let vorn_path = path.with_extension("vorn");
-        vor_format::save::save_world(&vorn_path, &loaded.world)
+        vor_format::save::save_world(&vorn_path, &world)
             .map_err(|e| anyhow::anyhow!("save .vorn: {e}"))?;
         info!("exported: {}", vorn_path.display());
         return Ok(());
     }
 
     let landmass_mesh = build_fractal_landmass_mesh(
-        &loaded.world.pack.vertices,
-        &loaded.world.pack.features,
-        loaded.world.grid.width,
-        loaded.world.grid.height,
+        &world.pack.vertices,
+        &world.pack.features,
+        world.grid.width,
+        world.grid.height,
         |_feat| [1.0, 1.0, 1.0, 1.0],
         &FractalSettings {
-            seed: loaded.world.header.seed.parse::<u64>().unwrap_or(0),
+            seed: world.header.seed.parse::<u64>().unwrap_or(0),
             ..Default::default()
         },
     );
@@ -2306,8 +2621,16 @@ pub fn run_cli() -> anyhow::Result<()> {
     );
     let cfg = ViewerConfig {
         map_path: path,
-        world: loaded.world,
+        world,
         mesh: landmass_mesh,
     };
     run(cfg).map_err(|e| anyhow::anyhow!("viewer: {e}"))
+}
+
+/// Reads `--key value` from the raw argv.
+fn arg_value(args: &[String], key: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == key)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
 }

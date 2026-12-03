@@ -26,6 +26,7 @@ fn river_mesh_covers_rivers_within_bounds() {
 
     let mesh = build_river_mesh(
         &world.pack.points,
+        &world.pack.cells.flux,
         &world.rivers,
         world.settings.distance_scale,
         world.grid.width,
@@ -54,6 +55,7 @@ fn river_mesh_covers_rivers_within_bounds() {
     // Determinism: same inputs, same mesh.
     let again = build_river_mesh(
         &world.pack.points,
+        &world.pack.cells.flux,
         &world.rivers,
         world.settings.distance_scale,
         world.grid.width,

@@ -45,10 +45,10 @@ pub fn export_svg(world: &World, path: &Path) -> anyhow::Result<()> {
 "#
     );
 
-    // 1. Ocean background
+    // 1. Ocean background (FMG `#oceanBase`).
     let _ = writeln!(
         svg,
-        "<rect x=\"{min_x}\" y=\"{min_y}\" width=\"{w}\" height=\"{h}\" fill=\"#05050d\"/>"
+        "<rect x=\"{min_x}\" y=\"{min_y}\" width=\"{w}\" height=\"{h}\" fill=\"#466eab\"/>"
     );
 
     // 2. Pack cells (Voronoi polygons colored by height)
@@ -59,6 +59,12 @@ pub fn export_svg(world: &World, path: &Path) -> anyhow::Result<()> {
             _ => continue,
         };
         let h = cells.height.get(p).copied().unwrap_or(0);
+        // FMG's heightmap fill only covers land (`h >= 20`); the ocean is the
+        // flat `#oceanBase` fill. This also avoids deep-ocean pack cells, which
+        // are huge and produce degenerate slivers in a Voronoi export.
+        if h < 20 {
+            continue;
+        }
         let color = height_color(h);
         let hex = color_to_hex(color);
 
@@ -90,32 +96,94 @@ pub fn export_svg(world: &World, path: &Path) -> anyhow::Result<()> {
         }
         // Same width model as the GPU mesh: get_offset at the last point
         // (full length progression + full flux), then get_width.
-        let flux = river.discharge_m3s.max(1.0);
+        let flux = river
+            .cell_path
+            .last()
+            .and_then(|cell| cells.flux.get(*cell as usize))
+            .copied()
+            .map(|f| f as f32)
+            .unwrap_or(river.discharge_m3s)
+            .max(1.0);
         let idx = river.cell_path.len().saturating_sub(1);
-        let wf = river.width_factor.max(0.1);
+        let wf = if river.width_factor > 0.0 {
+            river.width_factor
+        } else {
+            1.0
+        };
         let sw = river.source_width_km.max(0.05);
         let offset = vor_render::river::get_offset(flux, idx, wf, sw);
-        let width_px = (vor_render::river::get_width(offset)
-            / world.settings.distance_scale.max(0.01))
-        .clamp(0.1, 50.0);
+        let width_px = (offset * 2.0).clamp(0.2, 50.0);
         let _ = writeln!(
             svg,
             "\" fill=\"none\" stroke=\"#5d97bb\" stroke-width=\"{width_px:.2}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
         );
     }
 
+    // 3b. Routes (roads/trails/sea routes).
+    for route in &world.routes {
+        if route.points.len() < 2 {
+            continue;
+        }
+        let color = match route.group {
+            vor_core::entities::route::RouteGroup::Roads => "#c0392b",
+            vor_core::entities::route::RouteGroup::Trails => "#8e6e53",
+            vor_core::entities::route::RouteGroup::Searoutes => "#2e86c1",
+        };
+        let width = match route.group {
+            vor_core::entities::route::RouteGroup::Roads => 1.1,
+            vor_core::entities::route::RouteGroup::Trails => 0.6,
+            vor_core::entities::route::RouteGroup::Searoutes => 0.9,
+        };
+        let _ = write!(svg, "<polyline points=\"");
+        for (i, point) in route.points.iter().enumerate() {
+            if i > 0 {
+                svg.push(' ');
+            }
+            let _ = write!(svg, "{:.1},{:.1}", point[0], point[1]);
+        }
+        let _ = writeln!(
+            svg,
+            "\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{width}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\"0.85\"/>"
+        );
+    }
+
+    // 3c. Market centers.
+    for market in &world.markets {
+        if market.removed {
+            continue;
+        }
+        if let Some(burg) = world.burgs.iter().find(|b| b.id == market.center_burg_id) {
+            let _ = writeln!(
+                svg,
+                "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"3\" fill=\"{}\" stroke=\"#111\" stroke-width=\"0.6\"/>",
+                burg.position[0], burg.position[1], market.color
+            );
+        }
+    }
+
     // 4. State borders
     {
         let _ = write!(svg, "<path d=\"");
         for p in 0..n_pack {
+            // State borders are only drawn between land cells (FMG skips water
+            // and neutral cells).
+            if cells.height.get(p).copied().unwrap_or(0) < 20 {
+                continue;
+            }
             let sid = cells.state.get(p).copied().unwrap_or(0);
+            if sid == 0 {
+                continue;
+            }
             let neighbors = match cells.adjacency.get(p) {
                 Some(v) => v,
                 None => continue,
             };
             for &nb in neighbors {
+                if cells.height.get(nb as usize).copied().unwrap_or(0) < 20 {
+                    continue;
+                }
                 let nid = cells.state.get(nb as usize).copied().unwrap_or(0);
-                if nid != sid && nb > p as u32 {
+                if nid != 0 && nid != sid && nb > p as u32 {
                     // Draw segment only once (p < nb)
                     let a = pack.points.get(p).copied().unwrap_or([0.0; 2]);
                     let b = pack.points.get(nb as usize).copied().unwrap_or([0.0; 2]);

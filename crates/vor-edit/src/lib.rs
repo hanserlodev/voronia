@@ -7,16 +7,22 @@
 //! Mutators always look up entities by `id` field (not by position in the
 //! Vec), because the `.map` loader omits placeholders with `skip(1)`.
 
+pub mod brush;
 pub mod burg;
 pub mod color;
+pub mod culture;
 pub mod error;
 pub mod province;
+pub mod river;
 pub mod state;
 
+pub use brush::{add_burg_at_cell, delete_burg, paint_heightmap, paint_state_border};
 pub use burg::{rename_burg, set_burg_population, toggle_burg_capital};
 pub use color::normalize_hex;
+pub use culture::{rename_culture, set_culture_color};
 pub use error::EditError;
 pub use province::{rename_province, set_province_color};
+pub use river::{rename_river, set_river_width_factor};
 pub use state::{rename_state, set_state_color, set_state_form};
 
 /// Ephemeral editing state for egui bindings.
@@ -31,6 +37,8 @@ pub struct EditBuffer {
     pub rename_buffer: String,
     /// Temporary string for the hex color field.
     pub color_buffer: String,
+    /// Temporary numeric buffer for river width factor.
+    pub width_factor_buffer: f32,
     /// Dirty flag: set to `true` after each mutation. The app reads it and
     /// resets it to `false` after regenerating meshes.
     pub dirty: bool,
@@ -43,6 +51,7 @@ pub enum SelectedEntity {
     Burg(u16),
     Province(u16),
     Culture(u16),
+    River(u16),
 }
 
 impl EditBuffer {
@@ -50,6 +59,7 @@ impl EditBuffer {
         self.selected_entity_id = None;
         self.rename_buffer.clear();
         self.color_buffer.clear();
+        self.width_factor_buffer = 1.0;
     }
 
     /// Populates the buffers from the selected entity (to bind to egui).
@@ -72,8 +82,21 @@ impl EditBuffer {
                     self.rename_buffer = b.name.clone();
                 }
             }
-            Some(SelectedEntity::Culture(_id)) => {
-                // Not editable in Phase 5
+            Some(SelectedEntity::Culture(id)) => {
+                if let Some(c) = world.cultures.iter().find(|c| c.id == id) {
+                    self.rename_buffer = c.name.clone();
+                    self.color_buffer = c.color.clone();
+                }
+            }
+            Some(SelectedEntity::River(id)) => {
+                if let Some(r) = world.rivers.iter().find(|r| r.id == id) {
+                    self.rename_buffer = r.name.clone();
+                    self.width_factor_buffer = if r.width_factor > 0.0 {
+                        r.width_factor
+                    } else {
+                        1.0
+                    };
+                }
             }
             None => {}
         }

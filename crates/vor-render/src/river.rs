@@ -10,21 +10,26 @@ use crate::mesh::catmull_rom_open_alpha;
 /// Port of Azgaar's `meander()` from pathUtils.ts.
 /// Inserts intermediate points between cell centers with perpendicular displacement.
 /// Meander magnitude decreases downstream (as `step` increases).
-fn meander_anchors(anchors: &[[f32; 2]]) -> Vec<[f32; 2]> {
+fn meander_anchors(anchors: &[[f32; 2]], anchor_flux: &[f32]) -> (Vec<[f32; 2]>, Vec<f32>) {
     let n = anchors.len();
     if n < 2 {
-        return anchors.to_vec();
+        let flux = (0..n)
+            .map(|i| anchor_flux.get(i).copied().unwrap_or(0.0))
+            .collect();
+        return (anchors.to_vec(), flux);
     }
     let meandering = 0.5f32;
     let cell_count = n;
     let mut step = 10f32;
     let mut result: Vec<[f32; 2]> = Vec::new();
+    let mut result_flux: Vec<f32> = Vec::new();
     let mut anchor_indices: Vec<usize> = Vec::new();
 
     for i in 0..n {
         let p1 = anchors[i];
         anchor_indices.push(result.len());
         result.push(p1);
+        result_flux.push(anchor_flux.get(i).copied().unwrap_or(0.0));
 
         if i == n - 1 {
             break;
@@ -51,18 +56,21 @@ fn meander_anchors(anchors: &[[f32; 2]]) -> Vec<[f32; 2]> {
             let p2x = (p1[0] + p2[0] * 2.0) / 3.0 + sin_m * 0.5;
             let p2y = (p1[1] + p2[1] * 2.0) / 3.0 - cos_m * 0.5;
             result.push([p1x, p1y]);
+            result_flux.push(0.0);
             result.push([p2x, p2y]);
+            result_flux.push(0.0);
         } else if dist2 > 25.0 || cell_count < 6 {
             let mx = (p1[0] + p2[0]) * 0.5 - sin_m;
             let my = (p1[1] + p2[1]) * 0.5 + cos_m;
             result.push([mx, my]);
+            result_flux.push(0.0);
         }
 
         step += 1.0;
     }
 
     relax_acute_angles(&mut result, &anchor_indices);
-    result
+    (result, result_flux)
 }
 
 fn corner_cos(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
@@ -187,7 +195,7 @@ pub fn get_offset(flux: f32, point_index: usize, width_factor: f32, starting_wid
     if point_index == 0 {
         return starting_width;
     }
-    let flux_width = (flux / FLUX_FACTOR).powf(0.7).min(MAX_FLUX_WIDTH);
+    let flux_width = (flux.powf(0.7) / FLUX_FACTOR).min(MAX_FLUX_WIDTH);
     let prog_idx = point_index.min(LENGTH_PROGRESSION.len() - 1);
     let length_width = point_index as f32 * LENGTH_STEP_WIDTH + LENGTH_PROGRESSION[prog_idx];
     width_factor * (length_width + flux_width) + starting_width
@@ -239,6 +247,7 @@ fn edge_point(prev: [f32; 2], map_w: f32, map_h: f32) -> [f32; 2] {
 
 pub fn build_river_mesh(
     points: &[[f32; 2]],
+    cell_flux: &[u16],
     rivers: &[River],
     km_per_px: f32,
     map_w: f32,
@@ -258,16 +267,19 @@ pub fn build_river_mesh(
             continue;
         }
         let mut raw: Vec<[f32; 2]> = Vec::with_capacity(path.len());
+        let mut raw_flux: Vec<f32> = Vec::with_capacity(path.len());
         for (i, &ci) in path.iter().enumerate() {
             if ci == u32::MAX {
                 let prev_cell = path[..i].iter().rev().find(|&&c| c != u32::MAX);
                 if let Some(&pc) = prev_cell {
                     if let Some(&p) = points.get(pc as usize) {
                         raw.push(edge_point(p, map_w, map_h));
+                        raw_flux.push(cell_flux.get(pc as usize).copied().unwrap_or(0) as f32);
                     }
                 }
             } else if let Some(&p) = points.get(ci as usize) {
                 raw.push(p);
+                raw_flux.push(cell_flux.get(ci as usize).copied().unwrap_or(0) as f32);
             }
         }
         if raw.len() < 2 {
@@ -278,10 +290,8 @@ pub fn build_river_mesh(
         // keeps its water-cell points and the stencil cuts it at the fractal
         // coastline. No manual mouth clipping here anymore.
 
-        let meandered = meander_anchors(&raw);
-        // FMG `line().curve(curveCatmullRom.alpha(0.1))` (getRiverPath).
-        let smooth = catmull_rom_open_alpha(&meandered, 0.1, 4);
-        let n = smooth.len();
+        let (meandered, meander_flux) = meander_anchors(&raw, &raw_flux);
+        let n = meandered.len();
         if n < 2 {
             continue;
         }
@@ -291,30 +301,46 @@ pub fn build_river_mesh(
         // boost: FMG computes it at generation (`mainStemWidthFactor`) and
         // stores it in the .map rivers slot.
         let color = hex_color_to_linear("#5d97bb");
-        let discharge = r.discharge_m3s.max(1.0);
-        let wf = r.width_factor.max(0.1);
+        let wf = if r.width_factor > 0.0 {
+            r.width_factor
+        } else {
+            1.0
+        };
         let sw = r.source_width_km.max(0.05);
-        let k2p = km_per_px.recip();
+        let _ = km_per_px;
 
-        // Azgaar's exact getOffset/getWidth per vertex, converted to pixel units
+        // Azgaar's `getRiverPath`: cumulative max flux per anchor, banks first,
+        // then Catmull-Rom applied to each bank independently.
+        // Note: `get_offset()` already returns the half-width in SVG map pixels;
+        // `get_width(offset)` is only for converting to km metadata.
         let mut left_bank: Vec<[f32; 2]> = Vec::with_capacity(n);
         let mut right_bank: Vec<[f32; 2]> = Vec::with_capacity(n);
+        let mut flux: f32 = 0.0;
 
         for i in 0..n {
-            let prev = if i == 0 { smooth[i] } else { smooth[i - 1] };
-            let next = if i == n - 1 { smooth[i] } else { smooth[i + 1] };
+            let prev = if i == 0 {
+                meandered[i]
+            } else {
+                meandered[i - 1]
+            };
+            let next = if i == n - 1 {
+                meandered[i]
+            } else {
+                meandered[i + 1]
+            };
             let angle = (prev[1] - next[1]).atan2(prev[0] - next[0]);
 
-            let t = i as f32 / (n - 1).max(1) as f32;
-            let flux = discharge * (0.1 + 0.9 * t);
+            flux = flux.max(meander_flux.get(i).copied().unwrap_or(0.0));
             let offset = get_offset(flux, i, wf, sw);
-            let width = get_width(offset) * k2p;
 
-            let sin_o = angle.sin() * width;
-            let cos_o = angle.cos() * width;
-            left_bank.push([smooth[i][0] - sin_o, smooth[i][1] + cos_o]);
-            right_bank.push([smooth[i][0] + sin_o, smooth[i][1] - cos_o]);
+            let sin_o = angle.sin() * offset;
+            let cos_o = angle.cos() * offset;
+            left_bank.push([meandered[i][0] - sin_o, meandered[i][1] + cos_o]);
+            right_bank.push([meandered[i][0] + sin_o, meandered[i][1] - cos_o]);
         }
+
+        let left_bank = catmull_rom_open_alpha(&left_bank, 0.1, 4);
+        let right_bank = catmull_rom_open_alpha(&right_bank, 0.1, 4);
 
         // Filled polygon: left bank forward + right bank reversed
         let mut builder = Path::builder();

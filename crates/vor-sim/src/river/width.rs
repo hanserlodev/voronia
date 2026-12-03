@@ -5,7 +5,7 @@ pub fn get_offset(flux: f32, point_index: usize, width_factor: f32, starting_wid
     if point_index == 0 {
         return starting_width;
     }
-    let flux_width = (flux / FLUX_FACTOR).powf(0.7).min(MAX_FLUX_WIDTH);
+    let flux_width = (flux.powf(0.7) / FLUX_FACTOR).min(MAX_FLUX_WIDTH);
     let prog_idx = point_index.min(LENGTH_PROGRESSION.len() - 1);
     let length_width = point_index as f32 * LENGTH_STEP_WIDTH + LENGTH_PROGRESSION[prog_idx];
     width_factor * (length_width + flux_width) + starting_width
@@ -13,7 +13,7 @@ pub fn get_offset(flux: f32, point_index: usize, width_factor: f32, starting_wid
 
 /// Port of Azgaar's `getSourceWidth()`.
 pub fn get_source_width(flux: f32) -> f32 {
-    (flux / FLUX_FACTOR).powf(0.9).min(MAX_FLUX_WIDTH)
+    (flux.powf(0.9) / FLUX_FACTOR).min(MAX_FLUX_WIDTH)
 }
 
 /// Port of Azgaar's `getWidth()`.

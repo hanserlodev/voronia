@@ -14,7 +14,6 @@ path = "src/lib.rs"
 vor-core = { path = "../vor-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tracing = { workspace = true }
 rand = { workspace = true }
 rand_pcg = { workspace = true }
 thiserror = { workspace = true }

@@ -1,8 +1,22 @@
+pub mod biomes;
+pub mod burgs;
+pub mod climate;
 pub mod cultures;
+pub mod features;
+pub mod goods;
+pub mod goods_data;
+pub mod heightmap;
+pub mod markets;
+pub mod namebases_data;
+pub mod namegen;
 pub mod provinces;
+pub mod queue;
 pub mod religions;
 pub mod river;
+pub mod rng;
+pub mod routes;
 pub mod states;
+pub mod worldgen;
 
 #[cfg(test)]
 mod tests {
