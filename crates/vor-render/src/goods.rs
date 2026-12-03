@@ -745,13 +745,14 @@ pub fn build_goods_burg_plates(
         }
 
         // Geometry (scale = data-size/3 = 1).
-        let char_width = 1.2 * BURG_PLATE_SIZE;
-        let plate_icon = PLATE_ICON * (BURG_PLATE_SIZE / 3.0);
-        let plate_font = PLATE_FONT * (BURG_PLATE_SIZE / 3.0);
-        let plate_gap = PLATE_GAP * (BURG_PLATE_SIZE / 3.0);
-        let entry_gap = PLATE_ENTRY_GAP * (BURG_PLATE_SIZE / 3.0);
-        let pad_x = PLATE_PAD_X * (BURG_PLATE_SIZE / 3.0);
-        let pad_y = PLATE_PAD_Y * (BURG_PLATE_SIZE / 3.0);
+        let scale = BURG_PLATE_SIZE / PLATE_ICON;
+        let char_width = 1.2 * scale;
+        let plate_icon = PLATE_ICON * scale;
+        let plate_font = PLATE_FONT * scale;
+        let plate_gap = PLATE_GAP * scale;
+        let entry_gap = PLATE_ENTRY_GAP * scale;
+        let pad_x = PLATE_PAD_X * scale;
+        let pad_y = PLATE_PAD_Y * scale;
 
         let mut widths = Vec::with_capacity(entries.len());
         for &(_, value) in &entries {

@@ -28,16 +28,21 @@ pub fn build_biome_mesh(pack: &Pack, biome_colors: &[[f32; 4]]) -> HeightmapMesh
 ///
 /// `is_water[i]` must be `true` for ocean and lake cells (they are excluded from
 /// the nearest-cell search).
-pub fn build_biome_coast_fill(
+/// Generalizes coastal halo filling for any per-cell fill layer (`biomes`,
+/// `heightmap`, `states`, `provinces`, `cultures`, `religions`).
+///
+/// Recolors the fractal `landmass` mesh so every triangle takes the color
+/// returned by `color_for_cell(nearest_land_cell)`. If `color_for_cell` returns
+/// `None` (e.g. wildlands with `state == 0`), that triangle is skipped.
+pub fn build_coast_fill(
     landmass: &HeightmapMesh,
     pack: &Pack,
     is_water: &[bool],
-    biome_colors: &[[f32; 4]],
+    color_for_cell: impl Fn(usize) -> Option<[f32; 4]>,
 ) -> HeightmapMesh {
     let verts = &pack.vertices;
     let n = pack.points_n();
 
-    // Land cell centroids (shoelace) + biome color index.
     let mut cells: Vec<(usize, [f32; 2], usize)> = Vec::new();
     for p in 0..n {
         if is_water.get(p).copied().unwrap_or(true) {
@@ -50,8 +55,7 @@ pub fn build_biome_coast_fill(
         let Some(c) = ring_centroid(verts, ring) else {
             continue;
         };
-        let bi = pack.cells.biome.get(p).copied().unwrap_or(0) as usize;
-        cells.push((p, c, bi));
+        cells.push((p, c, p));
     }
     if cells.is_empty() {
         return HeightmapMesh {
@@ -80,11 +84,10 @@ pub fn build_biome_coast_fill(
         let b = landmass.vertices[chunk[1] as usize].pos;
         let c = landmass.vertices[chunk[2] as usize].pos;
         let center = tri_center(a, b, c);
-        let (_, _, bi) = index.nearest(center, &cells);
-        let color = biome_colors
-            .get(bi)
-            .copied()
-            .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        let (cell_idx, _, _) = index.nearest(center, &cells);
+        let Some(color) = color_for_cell(cell_idx) else {
+            continue;
+        };
         let base = result.vertices.len() as u32;
         result.vertices.extend([
             HeightmapVertex { pos: a, color },
@@ -95,6 +98,44 @@ pub fn build_biome_coast_fill(
     }
 
     result
+}
+
+/// Prepends `coast_fill` in front of `target` so the cell/isoline fill paints on top.
+pub fn prepend_coast_fill(target: &mut HeightmapMesh, coast_fill: &HeightmapMesh) {
+    if coast_fill.indices.is_empty() {
+        return;
+    }
+    let shift = coast_fill.vertices.len() as u32;
+    target
+        .vertices
+        .splice(0..0, coast_fill.vertices.iter().cloned());
+    for i in &mut target.indices {
+        *i += shift;
+    }
+    target
+        .indices
+        .splice(0..0, coast_fill.indices.iter().copied());
+    target.bounds_min[0] = target.bounds_min[0].min(coast_fill.bounds_min[0]);
+    target.bounds_min[1] = target.bounds_min[1].min(coast_fill.bounds_min[1]);
+    target.bounds_max[0] = target.bounds_max[0].max(coast_fill.bounds_max[0]);
+    target.bounds_max[1] = target.bounds_max[1].max(coast_fill.bounds_max[1]);
+}
+
+pub fn build_biome_coast_fill(
+    landmass: &HeightmapMesh,
+    pack: &Pack,
+    is_water: &[bool],
+    biome_colors: &[[f32; 4]],
+) -> HeightmapMesh {
+    build_coast_fill(landmass, pack, is_water, |p| {
+        let bi = pack.cells.biome.get(p).copied().unwrap_or(0) as usize;
+        Some(
+            biome_colors
+                .get(bi)
+                .copied()
+                .unwrap_or([0.0, 0.0, 0.0, 1.0]),
+        )
+    })
 }
 
 /// Small uniform-grid index over cell centroids for nearest-neighbor lookups.

@@ -14,6 +14,7 @@ use vor_core::World;
 use vor_edit::EditBuffer;
 use vor_render::biome::{
     biome_colors_from_catalog, build_biome_coast_fill, build_biome_isolines_meshes,
+    build_coast_fill, prepend_coast_fill,
 };
 use vor_render::border::{build_border_mesh, BorderKind};
 use vor_render::burg::{build_burg_icons_mesh, burg_label_style};
@@ -330,8 +331,10 @@ struct State {
     temp_unit: vor_render::temperature::TempUnit,
     /// FMG `g#wind` direction glyphs (world px).
     wind_glyphs: Vec<vor_render::precipitation::WindGlyph>,
-    /// FMG `#goodsIcons`/`#goodsBurgs` symbol quads (atlas overlay).
+    /// FMG `#goodsIcons` symbol quads (atlas overlay).
     goods_overlay: Option<GoodsIconsOverlay>,
+    /// FMG `#goodsBurgs` plate symbol quads (atlas overlay, zoom-gated).
+    goods_plate_overlay: Option<GoodsIconsOverlay>,
     /// FMG `#goodsBurgs` value labels (world px).
     goods_plate_labels: Vec<BurgPlateLabel>,
     /// FMG `#markers` emoji labels (world px).
@@ -470,19 +473,7 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         "pattern1",
     );
 
-    // --- Heightmap color overlay (layer 1) ---
-    // Azgaar parity: filled isoline bands per height level (not flat per-cell
-    // colors). The ocean is excluded (`height < 20`), matching `data-render: 0`.
-    // Each band is fully opaque, so it uses the opaque layer path and no longer
-    // relies on per-cell alpha to hide the sea.
-    let heightmap_color_mesh = vor_render::build_heightmap_band_mesh(&world.pack);
-    info!(
-        "heightmap color overlay: {}v/{}i",
-        heightmap_color_mesh.vertices.len(),
-        heightmap_color_mesh.indices.len()
-    );
-
-    // --- Precompute water mask for the water gap ---
+    // --- Precompute water mask for the water gap & coast fill ---
     let is_water: Vec<bool> = {
         let n = world.pack.points_n();
         let mut w = Vec::with_capacity(n);
@@ -498,6 +489,28 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         }
         w
     };
+
+    // --- Heightmap color overlay (layer 1) ---
+    // Azgaar parity: filled isoline bands per height level (not flat per-cell
+    // colors). The ocean is excluded (`height < 20`), matching `data-render: 0`.
+    let mut heightmap_color_mesh = vor_render::build_heightmap_band_mesh(&world.pack);
+    let hm_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
+        let h = world
+            .pack
+            .cells
+            .height
+            .get(p)
+            .copied()
+            .unwrap_or(20)
+            .max(20);
+        Some(vor_render::heightmap::height_color(h))
+    });
+    prepend_coast_fill(&mut heightmap_color_mesh, &hm_coast);
+    info!(
+        "heightmap color overlay: {}v/{}i",
+        heightmap_color_mesh.vertices.len(),
+        heightmap_color_mesh.indices.len()
+    );
     info!(
         "is_water array: {} cells, {} water",
         world.pack.points_n(),
@@ -679,13 +692,12 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
     let goods_circles_mesh = build_goods_icon_circles_mesh(&world.pack, &world.goods);
     let (goods_burgs_mesh, goods_plate_quads, goods_plate_labels) =
         build_goods_burg_plates(&world.burgs, &world.goods);
-    let mut goods_quads = goods_icon_quads(&world.pack, &world.goods);
-    goods_quads.extend(goods_plate_quads);
+    let goods_quads = goods_icon_quads(&world.pack, &world.goods);
     info!(
         "goods: circles {}v, plates {}v, icon quads {}",
         goods_circles_mesh.vertices.len(),
         goods_burgs_mesh.vertices.len(),
-        goods_quads.len()
+        goods_quads.len() + goods_plate_quads.len()
     );
     let goods_overlay = load_goods_atlas(
         &renderer.device,
@@ -694,6 +706,14 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         renderer.msaa_count,
         renderer.camera_bind_layout(),
         &goods_quads,
+    );
+    let goods_plate_overlay = load_goods_atlas(
+        &renderer.device,
+        &renderer.queue,
+        renderer.format,
+        renderer.msaa_count,
+        renderer.camera_bind_layout(),
+        &goods_plate_quads,
     );
 
     // --- FMG Overlay group: markers, ruler measurers, compass rose ---
@@ -767,31 +787,71 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
     // States/provinces/cultures/religions use the common isoline engine
     // (`build_region_mesh` + `append_water_gap`), matching FMG `getIsolines`.
 
-    let state_mesh = build_state_mesh(&world.pack.vertices, &world.pack, &world.states, &is_water);
+    let mut state_mesh =
+        build_state_mesh(&world.pack.vertices, &world.pack, &world.states, &is_water);
+    let state_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
+        let sid = world.pack.cells.state.get(p).copied().unwrap_or(0);
+        if sid == 0 {
+            return None;
+        }
+        let s = world.states.iter().find(|s| s.id == sid && !s.removed)?;
+        let mut c = vor_render::biome::hex_color_to_linear(&s.color);
+        c[3] = 0.4;
+        Some(c)
+    });
+    prepend_coast_fill(&mut state_mesh, &state_coast);
     info!(
         "state fill + water gap: {}v/{}i",
         state_mesh.vertices.len(),
         state_mesh.indices.len()
     );
 
-    let province_mesh = build_province_mesh(
+    let mut province_mesh = build_province_mesh(
         &world.pack.vertices,
         &world.pack,
         &world.provinces,
         &is_water,
     );
+    let province_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
+        let pid = world.pack.cells.province.get(p).copied().unwrap_or(0);
+        if pid == 0 {
+            return None;
+        }
+        let pr = world
+            .provinces
+            .iter()
+            .find(|pr| pr.id == pid && !pr.removed)?;
+        let mut c = vor_render::biome::hex_color_to_linear(&pr.color);
+        c[3] = 0.7;
+        Some(c)
+    });
+    prepend_coast_fill(&mut province_mesh, &province_coast);
     info!(
         "province fill + water gap: {}v/{}i",
         province_mesh.vertices.len(),
         province_mesh.indices.len()
     );
 
-    let culture_mesh = build_culture_mesh(
+    let mut culture_mesh = build_culture_mesh(
         &world.pack.vertices,
         &world.pack,
         &world.cultures,
         &is_water,
     );
+    let culture_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
+        let cid = world.pack.cells.culture.get(p).copied().unwrap_or(0);
+        if cid == 0 {
+            return None;
+        }
+        let cu = world
+            .cultures
+            .iter()
+            .find(|cu| cu.id == cid && !cu.removed)?;
+        let mut c = vor_render::biome::hex_color_to_linear(&cu.color);
+        c[3] = 0.6;
+        Some(c)
+    });
+    prepend_coast_fill(&mut culture_mesh, &culture_coast);
     let culture_stroke_mesh = build_culture_stroke_mesh(&world.pack);
     info!(
         "culture fill + water gap: {}v/{}i",
@@ -799,12 +859,23 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         culture_mesh.indices.len()
     );
 
-    let religion_mesh = build_religion_mesh(
+    let mut religion_mesh = build_religion_mesh(
         &world.pack.vertices,
         &world.pack,
         &world.religions,
         &is_water,
     );
+    let religion_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
+        let rid = world.pack.cells.religion.get(p).copied().unwrap_or(0);
+        if rid == 0 {
+            return None;
+        }
+        let rel = world.religions.iter().find(|r| r.id == rid && !r.removed)?;
+        let mut c = vor_render::biome::hex_color_to_linear(&rel.color);
+        c[3] = 0.7;
+        Some(c)
+    });
+    prepend_coast_fill(&mut religion_mesh, &religion_coast);
     info!(
         "religion fill + water gap: {}v/{}i",
         religion_mesh.vertices.len(),
@@ -1141,6 +1212,7 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         temp_unit: vor_render::temperature::TempUnit::C,
         wind_glyphs,
         goods_overlay,
+        goods_plate_overlay,
         goods_plate_labels,
         marker_emoji_overlay,
         ruler_labels: ruler_layer.labels,
@@ -1882,7 +1954,8 @@ impl State {
         }
 
         // FMG `#goodsBurgs` value labels: 3.5px world units, fill #28282f.
-        if self.layer_flags.goods {
+        // Auto-hide when zoomed out so plates do not clutter the whole map.
+        if self.layer_flags.goods && zoom_scale >= 1.5 {
             let font_px = (3.5 * zoom_scale).max(1.0);
             for pl in &self.goods_plate_labels {
                 let s = self.camera.world_to_screen([pl.x, pl.y], surface);
@@ -2021,6 +2094,9 @@ impl State {
             for item in self.layer_flags.draw_sequence(&self.dyn_ids, &draw_opts) {
                 match item {
                     vor_render::layers::DrawItem::Mesh(idx) => {
+                        if idx == self.dyn_ids.goods_burgs && zoom_scale < 1.5 {
+                            continue;
+                        }
                         self.renderer.draw_layer(&mut pass, idx);
                     }
                     vor_render::layers::DrawItem::Line(idx) => {
@@ -2043,6 +2119,11 @@ impl State {
                     vor_render::layers::DrawItem::GoodsIcons => {
                         if let Some(ref overlay) = self.goods_overlay {
                             overlay.draw(&mut pass, &self.renderer.camera_bind);
+                        }
+                        if zoom_scale >= 1.5 {
+                            if let Some(ref overlay) = self.goods_plate_overlay {
+                                overlay.draw(&mut pass, &self.renderer.camera_bind);
+                            }
                         }
                     }
                     // FMG `mask="url(#water)"`: stencil 0 = water.

@@ -20,9 +20,10 @@ use lyon::tessellation::{BuffersBuilder, FillOptions, FillTessellator, VertexBuf
 pub const DEFAULT_LIMITS: [i8; 3] = [-6, -3, -1];
 
 /// FMG bathymetry fill color (`#ecf2f9`) in linear space.
+/// Scaled by 0.65 so stacked linear-space blending matches FMG's sRGB richness.
 fn bathymetry_color(opacity: f32) -> [f32; 4] {
     let mut c = hex_color_to_linear("#ecf2f9");
-    c[3] = opacity;
+    c[3] = opacity * 0.65;
     c
 }
 

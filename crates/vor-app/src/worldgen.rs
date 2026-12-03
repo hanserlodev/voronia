@@ -130,12 +130,17 @@ pub fn generate_world(request: &NewMapRequest) -> Result<World> {
         ..Settings::default()
     };
 
+    // Keep degree aspect ratio 1:1 with canvas dimensions so graticule cells are squares.
+    let w = grid.width.max(1.0);
+    let h = grid.height.max(1.0);
+    let lon_t = (180.0_f32 * (w / h)).min(360.0);
+    let lat_t = lon_t * (h / w);
     let coordinates = MapCoordinates {
-        lat_t: 180.0,
-        lat_n: 90.0,
-        lat_s: -90.0,
-        lon_l: -180.0,
-        lon_r: 180.0,
+        lat_t,
+        lat_n: lat_t * 0.5,
+        lat_s: -lat_t * 0.5,
+        lon_l: -lon_t * 0.5,
+        lon_r: lon_t * 0.5,
         extras: Default::default(),
     };
 
