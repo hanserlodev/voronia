@@ -14,7 +14,7 @@ use vor_core::World;
 use vor_edit::EditBuffer;
 use vor_render::biome::{
     biome_colors_from_catalog, build_biome_coast_fill, build_biome_isolines_meshes,
-    build_coast_fill, prepend_coast_fill,
+    prepend_coast_fill,
 };
 use vor_render::border::{build_border_mesh, BorderKind};
 use vor_render::burg::{build_burg_icons_mesh, burg_label_style};
@@ -33,7 +33,6 @@ use vor_render::ice_layer::build_ice_meshes;
 use vor_render::lakes::build_lake_meshes;
 use vor_render::layers::LayerFlags;
 use vor_render::marker_layer::{build_marker_emoji_mesh, build_marker_pins};
-use vor_render::mesh::build_land_cells_mask_mesh;
 use vor_render::population_layer::build_population_bars_mesh;
 use vor_render::precipitation::build_precipitation_mesh;
 use vor_render::province_layer::build_province_mesh;
@@ -372,7 +371,7 @@ struct State {
     fit_extent_y: f32,
 }
 
-async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
+async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
     let size = window.inner_size();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::default());
 
@@ -493,19 +492,15 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
     // --- Heightmap color overlay (layer 1) ---
     // Azgaar parity: filled isoline bands per height level (not flat per-cell
     // colors). The ocean is excluded (`height < 20`), matching `data-render: 0`.
+    // Base fill is the fractal landmass in the lowest land color (height 20)
+    // so no white slivers appear between the 20-isoline and the fractal coast.
     let mut heightmap_color_mesh = vor_render::build_heightmap_band_mesh(&world.pack);
-    let hm_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
-        let h = world
-            .pack
-            .cells
-            .height
-            .get(p)
-            .copied()
-            .unwrap_or(20)
-            .max(20);
-        Some(vor_render::heightmap::height_color(h))
-    });
-    prepend_coast_fill(&mut heightmap_color_mesh, &hm_coast);
+    let hm_base_color = vor_render::heightmap::height_color(20);
+    let mut hm_base = cfg.mesh.clone();
+    for v in &mut hm_base.vertices {
+        v.color = hm_base_color;
+    }
+    prepend_coast_fill(&mut heightmap_color_mesh, &hm_base);
     info!(
         "heightmap color overlay: {}v/{}i",
         heightmap_color_mesh.vertices.len(),
@@ -517,45 +512,9 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         is_water.iter().filter(|&&w| w).count()
     );
 
-    // --- Mask source (layer 0, stencil) = union of the fractal landmass and
-    // the land cells ---
-    // The fractal landmass can shrink below the land cells on small islands,
-    // leaving those cells outside the mask and therefore unpainted (holes that
-    // "fight the sea"). Merging a white mesh of every land cell into the mask
-    // guarantees a paint-bucket fill of the landmass shape.
-    let land_cells_mask =
-        build_land_cells_mask_mesh(&world.pack.vertices, world.pack.points_n(), |p| {
-            !is_water[p]
-        });
-    info!(
-        "land cells mask: {}v/{}i",
-        land_cells_mask.vertices.len(),
-        land_cells_mask.indices.len()
-    );
-    if !land_cells_mask.indices.is_empty() {
-        let shift = land_cells_mask.vertices.len() as u32;
-        cfg.mesh
-            .vertices
-            .splice(0..0, land_cells_mask.vertices.clone());
-        cfg.mesh
-            .indices
-            .splice(0..0, land_cells_mask.indices.clone());
-        for idx in cfg
-            .mesh
-            .indices
-            .iter_mut()
-            .skip(land_cells_mask.indices.len())
-        {
-            *idx += shift;
-        }
-        cfg.mesh.bounds_min = land_cells_mask.bounds_min;
-        cfg.mesh.bounds_max = land_cells_mask.bounds_max;
-    }
-    info!(
-        "mask mesh (fractal ∪ cells): {}v/{}i",
-        cfg.mesh.vertices.len(),
-        cfg.mesh.indices.len()
-    );
+    // --- Mask source (layer 0, stencil) = fractal landmass ---
+    // Keep `cfg.mesh` purely as the fractal landmass so raw Voronoi cell
+    // edges never poke out in white beyond the fractal coastline stroke.
     renderer.set_mesh(&cfg.mesh);
 
     // --- Coastline strokes + drop shadow (FMG `#coastline`, always drawn) ---
@@ -787,71 +746,31 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
     // States/provinces/cultures/religions use the common isoline engine
     // (`build_region_mesh` + `append_water_gap`), matching FMG `getIsolines`.
 
-    let mut state_mesh =
-        build_state_mesh(&world.pack.vertices, &world.pack, &world.states, &is_water);
-    let state_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
-        let sid = world.pack.cells.state.get(p).copied().unwrap_or(0);
-        if sid == 0 {
-            return None;
-        }
-        let s = world.states.iter().find(|s| s.id == sid && !s.removed)?;
-        let mut c = vor_render::biome::hex_color_to_linear(&s.color);
-        c[3] = 0.4;
-        Some(c)
-    });
-    prepend_coast_fill(&mut state_mesh, &state_coast);
+    let state_mesh = build_state_mesh(&world.pack.vertices, &world.pack, &world.states, &is_water);
     info!(
         "state fill + water gap: {}v/{}i",
         state_mesh.vertices.len(),
         state_mesh.indices.len()
     );
 
-    let mut province_mesh = build_province_mesh(
+    let province_mesh = build_province_mesh(
         &world.pack.vertices,
         &world.pack,
         &world.provinces,
         &is_water,
     );
-    let province_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
-        let pid = world.pack.cells.province.get(p).copied().unwrap_or(0);
-        if pid == 0 {
-            return None;
-        }
-        let pr = world
-            .provinces
-            .iter()
-            .find(|pr| pr.id == pid && !pr.removed)?;
-        let mut c = vor_render::biome::hex_color_to_linear(&pr.color);
-        c[3] = 0.7;
-        Some(c)
-    });
-    prepend_coast_fill(&mut province_mesh, &province_coast);
     info!(
         "province fill + water gap: {}v/{}i",
         province_mesh.vertices.len(),
         province_mesh.indices.len()
     );
 
-    let mut culture_mesh = build_culture_mesh(
+    let culture_mesh = build_culture_mesh(
         &world.pack.vertices,
         &world.pack,
         &world.cultures,
         &is_water,
     );
-    let culture_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
-        let cid = world.pack.cells.culture.get(p).copied().unwrap_or(0);
-        if cid == 0 {
-            return None;
-        }
-        let cu = world
-            .cultures
-            .iter()
-            .find(|cu| cu.id == cid && !cu.removed)?;
-        let mut c = vor_render::biome::hex_color_to_linear(&cu.color);
-        c[3] = 0.6;
-        Some(c)
-    });
-    prepend_coast_fill(&mut culture_mesh, &culture_coast);
     let culture_stroke_mesh = build_culture_stroke_mesh(&world.pack);
     info!(
         "culture fill + water gap: {}v/{}i",
@@ -859,23 +778,12 @@ async fn init_state(window: Arc<Window>, mut cfg: ViewerConfig) -> State {
         culture_mesh.indices.len()
     );
 
-    let mut religion_mesh = build_religion_mesh(
+    let religion_mesh = build_religion_mesh(
         &world.pack.vertices,
         &world.pack,
         &world.religions,
         &is_water,
     );
-    let religion_coast = build_coast_fill(&cfg.mesh, &world.pack, &is_water, |p| {
-        let rid = world.pack.cells.religion.get(p).copied().unwrap_or(0);
-        if rid == 0 {
-            return None;
-        }
-        let rel = world.religions.iter().find(|r| r.id == rid && !r.removed)?;
-        let mut c = vor_render::biome::hex_color_to_linear(&rel.color);
-        c[3] = 0.7;
-        Some(c)
-    });
-    prepend_coast_fill(&mut religion_mesh, &religion_coast);
     info!(
         "religion fill + water gap: {}v/{}i",
         religion_mesh.vertices.len(),

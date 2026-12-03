@@ -1,3 +1,4 @@
+use vor_core::entities::state::GovernmentForm;
 use vor_core::World;
 use vor_edit::{EditBuffer, SelectedEntity};
 
@@ -15,16 +16,16 @@ pub fn show(
         let h = world.pack.cells.height.get(cid).copied().unwrap_or(0);
         let height_m = world.settings.height_m(h);
         ui.label(format!(
-            "Height: {height_m:.0}{}",
+            "Height: {height_m:.0}{} (h={h})",
             world.settings.height_unit
         ));
         let bi = world.pack.cells.biome.get(cid).copied().unwrap_or(0);
-        let name = world
+        let bname = world
             .biomes
             .get(bi as usize)
             .map(|b| b.name.as_str())
             .unwrap_or("?");
-        ui.label(format!("Biome: {name}"));
+        ui.label(format!("Biome: {bname}"));
 
         let sid = world.pack.cells.state.get(cid).copied().unwrap_or(0);
         let sname = if sid > 0 {
@@ -94,30 +95,64 @@ pub fn show(
         ui.label(format!("Population: {:.0}", pop * pop_rate));
 
         ui.separator();
-        ui.heading("Editor");
         if edit_buffer.selected_entity_id.is_none() {
             edit_buffer.selected_entity_id = entity_from_cell(world, cid);
             edit_buffer.load_entity(world);
         }
         // Quick switcher for all entities present on this cell
         ui.horizontal_wrapped(|ui| {
-            if sid > 0 && ui.selectable_label(matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::State(x)) if x == sid), "State").clicked() {
+            if sid > 0
+                && ui
+                    .selectable_label(
+                        matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::State(x)) if x == sid),
+                        "State",
+                    )
+                    .clicked()
+            {
                 edit_buffer.selected_entity_id = Some(SelectedEntity::State(sid));
                 edit_buffer.load_entity(world);
             }
-            if bid > 0 && ui.selectable_label(matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::Burg(x)) if x == bid), "Burg").clicked() {
+            if bid > 0
+                && ui
+                    .selectable_label(
+                        matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::Burg(x)) if x == bid),
+                        "Burg",
+                    )
+                    .clicked()
+            {
                 edit_buffer.selected_entity_id = Some(SelectedEntity::Burg(bid));
                 edit_buffer.load_entity(world);
             }
-            if pid > 0 && ui.selectable_label(matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::Province(x)) if x == pid), "Province").clicked() {
+            if pid > 0
+                && ui
+                    .selectable_label(
+                        matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::Province(x)) if x == pid),
+                        "Province",
+                    )
+                    .clicked()
+            {
                 edit_buffer.selected_entity_id = Some(SelectedEntity::Province(pid));
                 edit_buffer.load_entity(world);
             }
-            if ci > 0 && ui.selectable_label(matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::Culture(x)) if x == ci), "Culture").clicked() {
+            if ci > 0
+                && ui
+                    .selectable_label(
+                        matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::Culture(x)) if x == ci),
+                        "Culture",
+                    )
+                    .clicked()
+            {
                 edit_buffer.selected_entity_id = Some(SelectedEntity::Culture(ci));
                 edit_buffer.load_entity(world);
             }
-            if rid > 0 && ui.selectable_label(matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::River(x)) if x == rid), "River").clicked() {
+            if rid > 0
+                && ui
+                    .selectable_label(
+                        matches!(edit_buffer.selected_entity_id, Some(SelectedEntity::River(x)) if x == rid),
+                        "River",
+                    )
+                    .clicked()
+            {
                 edit_buffer.selected_entity_id = Some(SelectedEntity::River(rid));
                 edit_buffer.load_entity(world);
             }
@@ -127,7 +162,6 @@ pub fn show(
         ui.label("Right-click on map to inspect");
         if edit_buffer.selected_entity_id.is_some() {
             ui.separator();
-            ui.heading("Editor");
             show_entity_editor(ui, world, edit_buffer, dirty);
         }
     }
@@ -139,120 +173,341 @@ fn show_entity_editor(
     edit_buffer: &mut EditBuffer,
     dirty: &mut bool,
 ) {
-    if let Some(ent) = edit_buffer.selected_entity_id {
-        match ent {
-            SelectedEntity::State(id) => {
-                ui.label(format!("State #{id}"));
-                rename_field(ui, "name", &mut edit_buffer.rename_buffer);
-                if ui.button("Apply name").clicked() {
-                    _ = vor_edit::rename_state(world, id, &edit_buffer.rename_buffer);
-                    *dirty = true;
-                }
-                color_field(ui, "color", &mut edit_buffer.color_buffer);
-                if ui.button("Apply color").clicked() {
-                    _ = vor_edit::set_state_color(world, id, &edit_buffer.color_buffer);
-                    *dirty = true;
-                    edit_buffer.load_entity(world);
-                }
-            }
-            SelectedEntity::Burg(id) => {
-                ui.label(format!("Burg #{id}"));
-                rename_field(ui, "name", &mut edit_buffer.rename_buffer);
+    let pop_rate = world.settings.population_rate;
+    let dist2 = world.settings.distance_scale * world.settings.distance_scale;
+
+    let Some(ent) = edit_buffer.selected_entity_id else {
+        ui.label("(no editable entity)");
+        return;
+    };
+
+    match ent {
+        SelectedEntity::State(id) => {
+            let Some(state) = world.states.iter().find(|s| s.id == id).cloned() else {
+                ui.label("(state not found)");
+                return;
+            };
+            ui.heading(if state.full_name.is_empty() {
+                format!("State #{id}: {}", state.name)
+            } else {
+                state.full_name.clone()
+            });
+            let culture_name = world
+                .cultures
+                .iter()
+                .find(|c| c.id == state.culture)
+                .map(|c| c.name.as_str())
+                .unwrap_or("—");
+            ui.label(format!(
+                "Form: {:?} · Culture: {culture_name} ({:?})",
+                state.form, state.kind
+            ));
+
+            let area_km2 = state.area_px as f32 * dist2;
+            let rural = state.rural_pop * pop_rate;
+            let urban = state.urban_pop * pop_rate;
+            let total_pop = rural + urban;
+            ui.label(format!(
+                "Area: {area_km2:.0} km² · Cells: {} · Burgs: {}",
+                state.cell_count, state.burg_count
+            ));
+            ui.label(format!(
+                "Population: {total_pop:.0} (Rural {rural:.0}, Urban {urban:.0})"
+            ));
+            ui.label(format!(
+                "Expansionism: {:.2} · Sales tax: {:.0}%",
+                state.expansionism,
+                state.sales_tax * 100.0
+            ));
+
+            // Capital link
+            if let Some(cap) = world
+                .burgs
+                .iter()
+                .find(|b| b.state == id && b.is_capital && !b.removed)
+            {
+                let cap_id = cap.id;
+                let cap_name = cap.name.clone();
                 ui.horizontal(|ui| {
-                    if ui.button("Apply").clicked() {
-                        _ = vor_edit::rename_burg(world, id, &edit_buffer.rename_buffer);
-                        *dirty = true;
-                    }
-                    if ui.button("Toggle capital").clicked() {
-                        let is_cap = world
-                            .burgs
-                            .iter()
-                            .find(|b| b.id == id)
-                            .is_some_and(|b| b.is_capital);
-                        _ = vor_edit::toggle_burg_capital(world, id, !is_cap);
-                        *dirty = true;
-                    }
-                    if ui.button("Delete").clicked() {
-                        _ = vor_edit::delete_burg(world, id);
-                        edit_buffer.clear_selection();
-                        *dirty = true;
+                    ui.label("Capital:");
+                    if ui.link(&cap_name).clicked() {
+                        edit_buffer.selected_entity_id = Some(SelectedEntity::Burg(cap_id));
+                        edit_buffer.load_entity(world);
                     }
                 });
             }
-            SelectedEntity::Province(id) => {
-                ui.label(format!("Province #{id}"));
-                rename_field(ui, "name", &mut edit_buffer.rename_buffer);
-                if ui.button("Apply name").clicked() {
-                    _ = vor_edit::rename_province(world, id, &edit_buffer.rename_buffer);
-                    *dirty = true;
-                }
-                color_field(ui, "color", &mut edit_buffer.color_buffer);
-                if ui.button("Apply color").clicked() {
-                    _ = vor_edit::set_province_color(world, id, &edit_buffer.color_buffer);
-                    *dirty = true;
-                    edit_buffer.load_entity(world);
-                }
-            }
-            SelectedEntity::Culture(id) => {
-                ui.label(format!("Culture #{id}"));
-                rename_field(ui, "name", &mut edit_buffer.rename_buffer);
-                if ui.button("Apply name").clicked() {
-                    _ = vor_edit::rename_culture(world, id, &edit_buffer.rename_buffer);
-                    *dirty = true;
-                }
-                color_field(ui, "color", &mut edit_buffer.color_buffer);
-                if ui.button("Apply color").clicked() {
-                    _ = vor_edit::set_culture_color(world, id, &edit_buffer.color_buffer);
-                    *dirty = true;
-                    edit_buffer.load_entity(world);
-                }
-            }
-            SelectedEntity::River(id) => {
-                if let Some(r) = world.rivers.iter().find(|r| r.id == id) {
-                    ui.label(format!(
-                        "River #{id} ({:.0} m³/s, {:.0} km, {:.2} km wide)",
-                        r.discharge_m3s, r.length_km, r.width_km
-                    ));
-                } else {
-                    ui.label(format!("River #{id}"));
-                }
-                rename_field(ui, "name", &mut edit_buffer.rename_buffer);
-                if ui.button("Apply name").clicked() {
-                    _ = vor_edit::rename_river(world, id, &edit_buffer.rename_buffer);
-                    *dirty = true;
-                }
-                ui.horizontal(|ui| {
-                    ui.label("width");
-                    ui.add(
-                        egui::DragValue::new(&mut edit_buffer.width_factor_buffer)
-                            .range(0.1..=5.0)
-                            .speed(0.05),
-                    );
-                    if ui.button("Apply width").clicked() {
-                        _ = vor_edit::set_river_width_factor(
-                            world,
-                            id,
-                            edit_buffer.width_factor_buffer,
-                        );
-                        *dirty = true;
-                    }
+
+            // Neighbors
+            if !state.neighbors.is_empty() {
+                ui.collapsing(format!("Neighbors ({})", state.neighbors.len()), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for &nid in &state.neighbors {
+                            if let Some(ns) =
+                                world.states.iter().find(|s| s.id == nid && !s.removed)
+                            {
+                                if ui.small_button(&ns.name).clicked() {
+                                    edit_buffer.selected_entity_id =
+                                        Some(SelectedEntity::State(nid));
+                                    edit_buffer.load_entity(world);
+                                    return;
+                                }
+                            }
+                        }
+                    });
                 });
+            }
+
+            // Provinces
+            let provs: Vec<(u16, String)> = world
+                .provinces
+                .iter()
+                .filter(|p| p.state == id && !p.removed && p.id > 0)
+                .map(|p| (p.id, p.name.clone()))
+                .collect();
+            if !provs.is_empty() {
+                ui.collapsing(format!("Provinces ({})", provs.len()), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (pid, pname) in provs {
+                            if ui.small_button(&pname).clicked() {
+                                edit_buffer.selected_entity_id =
+                                    Some(SelectedEntity::Province(pid));
+                                edit_buffer.load_entity(world);
+                                return;
+                            }
+                        }
+                    });
+                });
+            }
+
+            // Burgs
+            let state_burgs: Vec<(u16, String, bool)> = world
+                .burgs
+                .iter()
+                .filter(|b| b.state == id && !b.removed && b.id > 0)
+                .map(|b| (b.id, b.name.clone(), b.is_capital))
+                .collect();
+            if !state_burgs.is_empty() {
+                ui.collapsing(format!("Burgs ({})", state_burgs.len()), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (bid, bname, is_cap) in state_burgs.into_iter().take(40) {
+                            let label = if is_cap {
+                                format!("★ {bname}")
+                            } else {
+                                bname
+                            };
+                            if ui.small_button(&label).clicked() {
+                                edit_buffer.selected_entity_id = Some(SelectedEntity::Burg(bid));
+                                edit_buffer.load_entity(world);
+                                return;
+                            }
+                        }
+                    });
+                });
+            }
+
+            ui.separator();
+            rename_field(ui, "Name:", &mut edit_buffer.rename_buffer);
+            if edit_buffer.rename_buffer.is_empty() {
+                edit_buffer.load_entity(world);
+            }
+            if ui.button("Apply name").clicked() {
+                _ = vor_edit::rename_state(world, id, &edit_buffer.rename_buffer);
+                *dirty = true;
+            }
+            let mut form = state.form;
+            ui.horizontal(|ui| {
+                ui.label("Form:");
+                egui::ComboBox::from_id_salt("state_form_combo")
+                    .selected_text(format!("{form:?}"))
+                    .show_ui(ui, |ui| {
+                        for f in [
+                            GovernmentForm::Monarchy,
+                            GovernmentForm::Republic,
+                            GovernmentForm::Theocracy,
+                            GovernmentForm::Union,
+                            GovernmentForm::Anarchy,
+                        ] {
+                            if ui
+                                .selectable_value(&mut form, f, format!("{f:?}"))
+                                .changed()
+                            {
+                                _ = vor_edit::set_state_form(world, id, form);
+                                *dirty = true;
+                            }
+                        }
+                    });
+            });
+            color_field(ui, "Color:", &mut edit_buffer.color_buffer);
+            if ui.button("Apply color").clicked() {
+                _ = vor_edit::set_state_color(world, id, &edit_buffer.color_buffer);
+                *dirty = true;
+                edit_buffer.load_entity(world);
             }
         }
-    } else {
-        ui.label("(no editable entity)");
+        SelectedEntity::Burg(id) => {
+            let Some(burg) = world.burgs.iter().find(|b| b.id == id).cloned() else {
+                ui.label("(burg not found)");
+                return;
+            };
+            ui.heading(format!(
+                "{}{}",
+                if burg.is_capital { "★ " } else { "" },
+                burg.name
+            ));
+            ui.label(format!(
+                "Group: {} · Pop: {:.0} · Type: {:?}",
+                burg.group,
+                burg.population * pop_rate,
+                burg.kind
+            ));
+            ui.label(format!(
+                "Treasury: {:.1} · Product: {:.1}{}",
+                burg.treasury,
+                burg.product,
+                if burg.port_feature.is_some() {
+                    " · Port"
+                } else {
+                    ""
+                }
+            ));
+            ui.horizontal(|ui| {
+                if burg.state > 0 {
+                    if let Some(s) = world.states.iter().find(|s| s.id == burg.state) {
+                        if ui.link(format!("State: {}", s.name)).clicked() {
+                            edit_buffer.selected_entity_id = Some(SelectedEntity::State(s.id));
+                            edit_buffer.load_entity(world);
+                            return;
+                        }
+                    }
+                }
+                if burg.culture > 0 {
+                    if let Some(c) = world.cultures.iter().find(|c| c.id == burg.culture) {
+                        if ui.link(format!("Culture: {}", c.name)).clicked() {
+                            edit_buffer.selected_entity_id = Some(SelectedEntity::Culture(c.id));
+                            edit_buffer.load_entity(world);
+                        }
+                    }
+                }
+            });
+            if !burg.production.is_empty() {
+                ui.collapsing(format!("Production ({})", burg.production.len()), |ui| {
+                    for p in &burg.production {
+                        let gname = world
+                            .goods
+                            .iter()
+                            .find(|g| g.id == p.good_id)
+                            .map(|g| g.name.as_str())
+                            .unwrap_or("?");
+                        ui.label(format!("• {gname}: {:.2}", p.units));
+                    }
+                });
+            }
+            ui.separator();
+            rename_field(ui, "Name:", &mut edit_buffer.rename_buffer);
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    _ = vor_edit::rename_burg(world, id, &edit_buffer.rename_buffer);
+                    *dirty = true;
+                }
+                if ui.button("Toggle capital").clicked() {
+                    _ = vor_edit::toggle_burg_capital(world, id, !burg.is_capital);
+                    *dirty = true;
+                }
+                if ui.button("Delete").clicked() {
+                    _ = vor_edit::delete_burg(world, id);
+                    edit_buffer.clear_selection();
+                    *dirty = true;
+                }
+            });
+        }
+        SelectedEntity::Province(id) => {
+            if let Some(p) = world.provinces.iter().find(|p| p.id == id).cloned() {
+                ui.heading(&p.name);
+                if let Some(s) = world.states.iter().find(|s| s.id == p.state) {
+                    if ui.link(format!("State: {}", s.name)).clicked() {
+                        edit_buffer.selected_entity_id = Some(SelectedEntity::State(s.id));
+                        edit_buffer.load_entity(world);
+                        return;
+                    }
+                }
+                ui.label(format!("Province #{id}"));
+            }
+            rename_field(ui, "Name:", &mut edit_buffer.rename_buffer);
+            if ui.button("Apply name").clicked() {
+                _ = vor_edit::rename_province(world, id, &edit_buffer.rename_buffer);
+                *dirty = true;
+            }
+            color_field(ui, "Color:", &mut edit_buffer.color_buffer);
+            if ui.button("Apply color").clicked() {
+                _ = vor_edit::set_province_color(world, id, &edit_buffer.color_buffer);
+                *dirty = true;
+                edit_buffer.load_entity(world);
+            }
+        }
+        SelectedEntity::Culture(id) => {
+            if let Some(c) = world.cultures.iter().find(|c| c.id == id) {
+                ui.heading(&c.name);
+                ui.label(format!(
+                    "Culture #{id} · Type: {:?} · Expansionism: {:.2}",
+                    c.kind, c.expansionism
+                ));
+            }
+            rename_field(ui, "Name:", &mut edit_buffer.rename_buffer);
+            if ui.button("Apply name").clicked() {
+                _ = vor_edit::rename_culture(world, id, &edit_buffer.rename_buffer);
+                *dirty = true;
+            }
+            color_field(ui, "Color:", &mut edit_buffer.color_buffer);
+            if ui.button("Apply color").clicked() {
+                _ = vor_edit::set_culture_color(world, id, &edit_buffer.color_buffer);
+                *dirty = true;
+                edit_buffer.load_entity(world);
+            }
+        }
+        SelectedEntity::River(id) => {
+            if let Some(r) = world.rivers.iter().find(|r| r.id == id) {
+                ui.heading(format!("{} ({})", r.name, r.type_name));
+                ui.label(format!(
+                    "Discharge: {:.0} m³/s · Length: {:.0} km · Width: {:.2} km",
+                    r.discharge_m3s, r.length_km, r.width_km
+                ));
+            } else {
+                ui.label(format!("River #{id}"));
+            }
+            rename_field(ui, "Name:", &mut edit_buffer.rename_buffer);
+            if ui.button("Apply name").clicked() {
+                _ = vor_edit::rename_river(world, id, &edit_buffer.rename_buffer);
+                *dirty = true;
+            }
+            ui.horizontal(|ui| {
+                ui.label("Width factor:");
+                ui.add(
+                    egui::DragValue::new(&mut edit_buffer.width_factor_buffer)
+                        .range(0.1..=5.0)
+                        .speed(0.05),
+                );
+                if ui.button("Apply").clicked() {
+                    _ = vor_edit::set_river_width_factor(
+                        world,
+                        id,
+                        edit_buffer.width_factor_buffer,
+                    );
+                    *dirty = true;
+                }
+            });
+        }
     }
 }
 
 /// Determines the most relevant entity for a cell.
 fn entity_from_cell(world: &World, cell: usize) -> Option<SelectedEntity> {
-    let sid = world.pack.cells.state.get(cell).copied().unwrap_or(0);
-    if sid > 0 && world.states.iter().any(|s| s.id == sid && !s.removed) {
-        return Some(SelectedEntity::State(sid));
-    }
     let bid = world.pack.cells.burg.get(cell).copied().unwrap_or(0);
     if bid > 0 && world.burgs.iter().any(|b| b.id == bid && !b.removed) {
         return Some(SelectedEntity::Burg(bid));
+    }
+    let sid = world.pack.cells.state.get(cell).copied().unwrap_or(0);
+    if sid > 0 && world.states.iter().any(|s| s.id == sid && !s.removed) {
+        return Some(SelectedEntity::State(sid));
     }
     let pid = world.pack.cells.province.get(cell).copied().unwrap_or(0);
     if pid > 0 && world.provinces.iter().any(|p| p.id == pid && !p.removed) {
