@@ -592,10 +592,10 @@ fn add_coverage(state: &mut WorkState, index: &ProductionIndex, good_id: u16, am
     let Some(coverage_by_good) = index.demand_coverage.get(good_id as usize) else {
         return;
     };
-    for category in 0..5 {
-        let weight = coverage_by_good[category] as f64;
+    for (cov, &w) in state.coverage.iter_mut().zip(coverage_by_good.iter()) {
+        let weight = w as f64;
         if weight != 0.0 {
-            state.coverage[category] += amount * weight;
+            *cov += amount * weight;
         }
     }
 }

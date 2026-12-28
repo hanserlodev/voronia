@@ -133,7 +133,7 @@ pub fn generate_precipitation(grid: &mut Grid, options: &ClimateOptions, seed: &
         let is_west = angle > 40.0 && angle < 140.0;
         let is_east = angle > 220.0 && angle < 320.0;
         let is_north = angle > 100.0 && angle < 260.0;
-        let is_south = angle > 280.0 || angle < 80.0;
+        let is_south = !(80.0..=280.0).contains(&angle);
 
         let start = row * cells_x;
         if is_west {

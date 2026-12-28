@@ -427,8 +427,8 @@ impl<'a> HeightmapGenerator<'a> {
             }
         }
 
-        for i in 0..self.heights.len() {
-            self.heights[i] = lim(self.heights[i] as f64 + change[i] as f64) as u8;
+        for (h, &delta) in self.heights.iter_mut().zip(change.iter()) {
+            *h = lim(*h as f64 + delta as f64) as u8;
         }
         true
     }
