@@ -89,6 +89,8 @@ pub struct OverviewsState {
     pub hm_regenerate_all: bool,
     pub hm_template_idx: usize,
     pub hm_salt: u32,
+    pub merge_state_from: u16,
+    pub merge_state_into: u16,
 
     pub states_sort: SortState,
     pub provinces_sort: SortState,
@@ -194,6 +196,53 @@ fn show_states_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
                 ui.text_edit_singleline(&mut oc.state.states_filter);
                 if ui.small_button("Clear").clicked() {
                     oc.state.states_filter.clear();
+                }
+                ui.separator();
+                ui.label("Merge:");
+                let active_list: Vec<(u16, String)> = oc
+                    .world
+                    .states
+                    .iter()
+                    .filter(|s| s.id > 0 && !s.removed)
+                    .map(|s| (s.id, s.name.clone()))
+                    .collect();
+                let from_lbl = active_list
+                    .iter()
+                    .find(|(id, _)| *id == oc.state.merge_state_from)
+                    .map(|(_, n)| n.as_str())
+                    .unwrap_or("From...");
+                egui::ComboBox::from_id_salt("merge_st_from")
+                    .width(90.0)
+                    .selected_text(from_lbl)
+                    .show_ui(ui, |ui| {
+                        for (id, n) in &active_list {
+                            ui.selectable_value(&mut oc.state.merge_state_from, *id, n);
+                        }
+                    });
+                ui.label("→");
+                let into_lbl = active_list
+                    .iter()
+                    .find(|(id, _)| *id == oc.state.merge_state_into)
+                    .map(|(_, n)| n.as_str())
+                    .unwrap_or("Into...");
+                egui::ComboBox::from_id_salt("merge_st_into")
+                    .width(90.0)
+                    .selected_text(into_lbl)
+                    .show_ui(ui, |ui| {
+                        for (id, n) in &active_list {
+                            ui.selectable_value(&mut oc.state.merge_state_into, *id, n);
+                        }
+                    });
+                if ui.small_button("Merge").clicked()
+                    && vor_edit::merge_states(
+                        oc.world,
+                        oc.state.merge_state_from,
+                        oc.state.merge_state_into,
+                    )
+                    .is_ok()
+                {
+                    oc.state.merge_state_from = 0;
+                    *oc.dirty = true;
                 }
             });
             ui.separator();

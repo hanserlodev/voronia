@@ -1,3 +1,5 @@
+use vor_core::entities::river::River;
+use vor_core::entities::route::{Route, RouteGroup};
 use vor_core::World;
 use vor_edit::{EditBuffer, SelectedEntity};
 use vor_render::{Camera, LayerFlags};
@@ -13,6 +15,14 @@ pub enum BrushMode {
     SmoothTerrain,
     FlattenTerrain,
     PaintStateBorder,
+    PaintCulture,
+    PaintReligion,
+    PaintProvince,
+    PaintBiome,
+    PaintZone,
+    CreateRiver,
+    CreateRoute,
+    Ruler,
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +32,14 @@ pub struct ToolState {
     pub brush_power: i16,
     pub flatten_target: u8,
     pub target_state_id: u16,
+    pub target_culture_id: u16,
+    pub target_religion_id: u16,
+    pub target_province_id: u16,
+    pub target_biome_id: u8,
+    pub target_zone_id: u32,
+    pub route_create_group: RouteGroup,
+    pub draft_cells: Vec<u32>,
+    pub draft_points: Vec<[f32; 2]>,
     pub new_burg_name: String,
     pub status_msg: Option<String>,
 }
@@ -34,6 +52,14 @@ impl Default for ToolState {
             brush_power: 12,
             flatten_target: 35,
             target_state_id: 1,
+            target_culture_id: 1,
+            target_religion_id: 1,
+            target_province_id: 1,
+            target_biome_id: 1,
+            target_zone_id: 0,
+            route_create_group: RouteGroup::Roads,
+            draft_cells: Vec::new(),
+            draft_points: Vec::new(),
             new_burg_name: String::new(),
             status_msg: None,
         }
@@ -93,7 +119,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
     });
 
     ui.separator();
-    ui.heading("Brushes (Shift + Left Click)");
+    ui.heading("Brushes & Creators (Shift + Left Click)");
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut ctx.tool_state.brush_mode, BrushMode::None, "Off");
         ui.selectable_value(
@@ -108,18 +134,78 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
         );
         ui.selectable_value(
             &mut ctx.tool_state.brush_mode,
-            BrushMode::PaintStateBorder,
-            "Borders",
+            BrushMode::SmoothTerrain,
+            "Smooth",
         );
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::FlattenTerrain,
+            "Flatten",
+        );
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::PaintStateBorder,
+            "State",
+        );
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::PaintCulture,
+            "Culture",
+        );
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::PaintReligion,
+            "Religion",
+        );
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::PaintProvince,
+            "Province",
+        );
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::PaintBiome,
+            "Biome",
+        );
+        ui.selectable_value(&mut ctx.tool_state.brush_mode, BrushMode::PaintZone, "Zone");
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::CreateRiver,
+            "+River",
+        );
+        ui.selectable_value(
+            &mut ctx.tool_state.brush_mode,
+            BrushMode::CreateRoute,
+            "+Route",
+        );
+        ui.selectable_value(&mut ctx.tool_state.brush_mode, BrushMode::Ruler, "Ruler");
     });
-    if ctx.tool_state.brush_mode != BrushMode::None {
+
+    let is_radius_brush = matches!(
+        ctx.tool_state.brush_mode,
+        BrushMode::RaiseTerrain
+            | BrushMode::LowerTerrain
+            | BrushMode::SmoothTerrain
+            | BrushMode::FlattenTerrain
+            | BrushMode::PaintStateBorder
+            | BrushMode::PaintCulture
+            | BrushMode::PaintReligion
+            | BrushMode::PaintProvince
+            | BrushMode::PaintBiome
+            | BrushMode::PaintZone
+    );
+    if is_radius_brush {
         ui.add(egui::Slider::new(&mut ctx.tool_state.brush_radius, 8.0..=150.0).text("Radius"));
-        if matches!(
-            ctx.tool_state.brush_mode,
-            BrushMode::RaiseTerrain | BrushMode::LowerTerrain
-        ) {
+    }
+
+    match ctx.tool_state.brush_mode {
+        BrushMode::RaiseTerrain | BrushMode::LowerTerrain => {
             ui.add(egui::Slider::new(&mut ctx.tool_state.brush_power, 2..=40).text("Power"));
-        } else if ctx.tool_state.brush_mode == BrushMode::PaintStateBorder {
+        }
+        BrushMode::FlattenTerrain => {
+            ui.add(egui::Slider::new(&mut ctx.tool_state.flatten_target, 0..=100).text("Target"));
+        }
+        BrushMode::PaintStateBorder => {
             let selected_name = if ctx.tool_state.target_state_id == 0 {
                 "Wildlands".to_string()
             } else {
@@ -139,6 +225,255 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
                     }
                 });
         }
+        BrushMode::PaintCulture => {
+            let sel = ctx
+                .world
+                .cultures
+                .iter()
+                .find(|c| c.id == ctx.tool_state.target_culture_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| "Wildlands".into());
+            egui::ComboBox::from_id_salt("brush_target_culture")
+                .selected_text(sel)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut ctx.tool_state.target_culture_id, 0, "Wildlands");
+                    for c in ctx.world.cultures.iter().filter(|c| c.id > 0 && !c.removed) {
+                        ui.selectable_value(&mut ctx.tool_state.target_culture_id, c.id, &c.name);
+                    }
+                });
+        }
+        BrushMode::PaintReligion => {
+            let sel = ctx
+                .world
+                .religions
+                .iter()
+                .find(|r| r.id == ctx.tool_state.target_religion_id)
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| "None".into());
+            egui::ComboBox::from_id_salt("brush_target_religion")
+                .selected_text(sel)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut ctx.tool_state.target_religion_id, 0, "None");
+                    for r in ctx
+                        .world
+                        .religions
+                        .iter()
+                        .filter(|r| r.id > 0 && !r.removed)
+                    {
+                        ui.selectable_value(&mut ctx.tool_state.target_religion_id, r.id, &r.name);
+                    }
+                });
+        }
+        BrushMode::PaintProvince => {
+            let sel = ctx
+                .world
+                .provinces
+                .iter()
+                .find(|p| p.id == ctx.tool_state.target_province_id)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "None".into());
+            egui::ComboBox::from_id_salt("brush_target_province")
+                .selected_text(sel)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut ctx.tool_state.target_province_id, 0, "None");
+                    for p in ctx
+                        .world
+                        .provinces
+                        .iter()
+                        .filter(|p| p.id > 0 && !p.removed)
+                    {
+                        ui.selectable_value(&mut ctx.tool_state.target_province_id, p.id, &p.name);
+                    }
+                });
+        }
+        BrushMode::PaintBiome => {
+            let sel = ctx
+                .world
+                .biomes
+                .iter()
+                .find(|b| b.id == ctx.tool_state.target_biome_id)
+                .map(|b| b.name.clone())
+                .unwrap_or_else(|| "Biome".into());
+            egui::ComboBox::from_id_salt("brush_target_biome")
+                .selected_text(sel)
+                .show_ui(ui, |ui| {
+                    for b in ctx.world.biomes.iter().filter(|b| b.id > 0) {
+                        ui.selectable_value(&mut ctx.tool_state.target_biome_id, b.id, &b.name);
+                    }
+                });
+        }
+        BrushMode::PaintZone => {
+            let sel = ctx
+                .world
+                .zones
+                .iter()
+                .find(|z| z.id == ctx.tool_state.target_zone_id)
+                .map(|z| z.name.clone())
+                .unwrap_or_else(|| "(pick or create zone)".into());
+            egui::ComboBox::from_id_salt("brush_target_zone")
+                .selected_text(sel)
+                .show_ui(ui, |ui| {
+                    for z in &ctx.world.zones {
+                        ui.selectable_value(&mut ctx.tool_state.target_zone_id, z.id, &z.name);
+                    }
+                });
+        }
+        BrushMode::CreateRiver => {
+            ui.label(format!(
+                "Draft river: {} cells",
+                ctx.tool_state.draft_cells.len()
+            ));
+            ui.horizontal(|ui| {
+                if ui.button("Finish River").clicked() && ctx.tool_state.draft_cells.len() >= 2 {
+                    let next_id = ctx
+                        .world
+                        .rivers
+                        .iter()
+                        .map(|r| r.id)
+                        .max()
+                        .unwrap_or(0)
+                        .saturating_add(1)
+                        .max(1);
+                    let path = ctx.tool_state.draft_cells.clone();
+                    let source = path[0];
+                    let mouth = *path.last().unwrap_or(&source);
+                    let len_px: f32 = path
+                        .windows(2)
+                        .map(|w| {
+                            let a = ctx
+                                .world
+                                .pack
+                                .points
+                                .get(w[0] as usize)
+                                .copied()
+                                .unwrap_or([0.0; 2]);
+                            let b = ctx
+                                .world
+                                .pack
+                                .points
+                                .get(w[1] as usize)
+                                .copied()
+                                .unwrap_or([0.0; 2]);
+                            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+                        })
+                        .sum();
+                    for &c in &path {
+                        if let Some(slot) = ctx.world.pack.cells.river.get_mut(c as usize) {
+                            *slot = next_id;
+                        }
+                    }
+                    ctx.world.rivers.push(River {
+                        id: next_id,
+                        name: format!("River #{next_id}"),
+                        source_cell: source,
+                        mouth_cell: mouth,
+                        parent_river: None,
+                        basin_id: next_id,
+                        discharge_m3s: 60.0,
+                        length_km: len_px,
+                        width_km: 0.5,
+                        width_factor: 1.2,
+                        source_width_km: 0.08,
+                        type_name: "River".into(),
+                        cell_path: path,
+                        meandered_points: Vec::new(),
+                    });
+                    ctx.tool_state.draft_cells.clear();
+                    ctx.tool_state.draft_points.clear();
+                    ctx.tool_state.status_msg = Some(format!("Created River #{next_id}"));
+                    *ctx.dirty = true;
+                }
+                if ui.button("Clear").clicked() {
+                    ctx.tool_state.draft_cells.clear();
+                    ctx.tool_state.draft_points.clear();
+                }
+            });
+        }
+        BrushMode::CreateRoute => {
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut ctx.tool_state.route_create_group,
+                    RouteGroup::Roads,
+                    "Road",
+                );
+                ui.selectable_value(
+                    &mut ctx.tool_state.route_create_group,
+                    RouteGroup::Trails,
+                    "Trail",
+                );
+                ui.selectable_value(
+                    &mut ctx.tool_state.route_create_group,
+                    RouteGroup::Searoutes,
+                    "Sea",
+                );
+            });
+            ui.label(format!(
+                "Draft route: {} pts",
+                ctx.tool_state.draft_points.len()
+            ));
+            ui.horizontal(|ui| {
+                if ui.button("Finish Route").clicked() && ctx.tool_state.draft_points.len() >= 2 {
+                    let next_id = ctx
+                        .world
+                        .routes
+                        .iter()
+                        .map(|r| r.id)
+                        .max()
+                        .unwrap_or(0)
+                        .saturating_add(1)
+                        .max(1);
+                    let pts: Vec<[f32; 3]> = ctx
+                        .tool_state
+                        .draft_points
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let cid = ctx.tool_state.draft_cells.get(i).copied().unwrap_or(0);
+                            [p[0], p[1], cid as f32]
+                        })
+                        .collect();
+                    let length: f32 = pts
+                        .windows(2)
+                        .map(|w| ((w[0][0] - w[1][0]).powi(2) + (w[0][1] - w[1][1]).powi(2)).sqrt())
+                        .sum();
+                    ctx.world.routes.push(Route {
+                        id: next_id,
+                        group: ctx.tool_state.route_create_group,
+                        feature: 0,
+                        points: pts,
+                        length,
+                    });
+                    ctx.tool_state.draft_cells.clear();
+                    ctx.tool_state.draft_points.clear();
+                    ctx.tool_state.status_msg = Some(format!("Created Route #{next_id}"));
+                    *ctx.dirty = true;
+                }
+                if ui.button("Clear").clicked() {
+                    ctx.tool_state.draft_cells.clear();
+                    ctx.tool_state.draft_points.clear();
+                }
+            });
+        }
+        BrushMode::Ruler => {
+            let px: f32 = ctx
+                .tool_state
+                .draft_points
+                .windows(2)
+                .map(|w| ((w[0][0] - w[1][0]).powi(2) + (w[0][1] - w[1][1]).powi(2)).sqrt())
+                .sum();
+            let km = px * ctx.world.settings.distance_scale;
+            ui.label(format!(
+                "Ruler: {} pts · {:.1} {}",
+                ctx.tool_state.draft_points.len(),
+                km,
+                ctx.world.settings.distance_unit
+            ));
+            if ui.button("Clear Ruler").clicked() {
+                ctx.tool_state.draft_cells.clear();
+                ctx.tool_state.draft_points.clear();
+            }
+        }
+        BrushMode::None | BrushMode::SmoothTerrain => {}
     }
 
     ui.separator();

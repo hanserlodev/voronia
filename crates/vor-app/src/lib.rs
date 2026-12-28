@@ -1271,6 +1271,43 @@ impl State {
                                 self.tool_state.brush_radius,
                                 self.tool_state.target_state_id,
                             ),
+                            ui::BrushMode::PaintCulture => vor_edit::paint_culture(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.target_culture_id,
+                            ),
+                            ui::BrushMode::PaintReligion => vor_edit::paint_religion(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.target_religion_id,
+                            ),
+                            ui::BrushMode::PaintProvince => vor_edit::paint_province(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.target_province_id,
+                            ),
+                            ui::BrushMode::PaintBiome => vor_edit::paint_biome(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.target_biome_id,
+                            ),
+                            ui::BrushMode::PaintZone => vor_edit::paint_zone(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.target_zone_id,
+                            ),
+                            ui::BrushMode::CreateRiver
+                            | ui::BrushMode::CreateRoute
+                            | ui::BrushMode::Ruler => {
+                                self.tool_state.draft_cells.push(cid as u32);
+                                self.tool_state.draft_points.push(world_pos);
+                                0
+                            }
                         };
                         if changed > 0 {
                             self.dirty = true;
@@ -1551,8 +1588,31 @@ impl State {
                 }
             }
 
-            // Live brush radius cursor circle when a terrain/border brush is active
-            if tool_state.brush_mode != ui::BrushMode::None {
+            // Live brush radius cursor circle or draft polyline for River/Route/Ruler
+            if matches!(
+                tool_state.brush_mode,
+                ui::BrushMode::CreateRiver | ui::BrushMode::CreateRoute | ui::BrushMode::Ruler
+            ) {
+                if tool_state.draft_points.len() >= 2 {
+                    let col = match tool_state.brush_mode {
+                        ui::BrushMode::CreateRiver => egui::Color32::from_rgb(93, 151, 187),
+                        ui::BrushMode::CreateRoute => egui::Color32::from_rgb(240, 180, 60),
+                        _ => egui::Color32::WHITE,
+                    };
+                    let screen_pts: Vec<egui::Pos2> = tool_state
+                        .draft_points
+                        .iter()
+                        .map(|&p| {
+                            let s = camera.world_to_screen(p, surface_size);
+                            egui::pos2(s[0], s[1])
+                        })
+                        .collect();
+                    ctx.debug_painter().add(egui::Shape::line(
+                        screen_pts,
+                        egui::Stroke::new(2.5_f32, col),
+                    ));
+                }
+            } else if tool_state.brush_mode != ui::BrushMode::None {
                 let px_per_world = surface_size[1] / camera.extent_y.max(1.0);
                 let r_screen = (tool_state.brush_radius * px_per_world).max(4.0);
                 let stroke_col = match tool_state.brush_mode {
@@ -1561,7 +1621,12 @@ impl State {
                     ui::BrushMode::SmoothTerrain => egui::Color32::from_rgb(80, 200, 240),
                     ui::BrushMode::FlattenTerrain => egui::Color32::from_rgb(245, 195, 70),
                     ui::BrushMode::PaintStateBorder => egui::Color32::from_rgb(220, 110, 245),
-                    ui::BrushMode::None => egui::Color32::TRANSPARENT,
+                    ui::BrushMode::PaintCulture => egui::Color32::from_rgb(255, 160, 80),
+                    ui::BrushMode::PaintReligion => egui::Color32::from_rgb(255, 220, 100),
+                    ui::BrushMode::PaintProvince => egui::Color32::from_rgb(130, 180, 255),
+                    ui::BrushMode::PaintBiome => egui::Color32::from_rgb(110, 225, 140),
+                    ui::BrushMode::PaintZone => egui::Color32::from_rgb(100, 230, 190),
+                    _ => egui::Color32::TRANSPARENT,
                 };
                 ctx.debug_painter().circle_stroke(
                     egui::pos2(cursor_screen[0], cursor_screen[1]),

@@ -19,7 +19,8 @@ pub mod state;
 pub mod world_env;
 
 pub use brush::{
-    add_burg_at_cell, delete_burg, flatten_heightmap, paint_heightmap, paint_state_border,
+    add_burg_at_cell, add_state_at_cell, delete_burg, flatten_heightmap, merge_states, paint_biome,
+    paint_culture, paint_heightmap, paint_province, paint_religion, paint_state_border, paint_zone,
     shift_heightmap_global, smooth_heightmap, smooth_heightmap_global, sync_pack_to_grid_heights,
 };
 pub use burg::{

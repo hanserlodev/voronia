@@ -497,8 +497,23 @@ fn show_zones_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
         .resizable(true)
         .default_size([620.0, 360.0])
         .show(ctx, |ui| {
+            if ui.button("+ Add Zone").clicked() {
+                let next_id = oc.world.zones.iter().map(|z| z.id).max().unwrap_or(0) + 1;
+                oc.world.zones.push(vor_core::entities::zone::Zone {
+                    id: next_id,
+                    name: format!("Zone #{next_id}"),
+                    color: "#66cc99".into(),
+                    cells: Vec::new(),
+                    style: None,
+                    description: None,
+                    hidden: false,
+                    kind: "custom".into(),
+                });
+                *oc.dirty = true;
+            }
+            ui.separator();
             if oc.world.zones.is_empty() {
-                ui.label("No zones defined in this world.");
+                ui.label("No zones defined yet. Click '+ Add Zone', then use Tools → Zone brush.");
                 return;
             }
             let mut toggle_hide: Option<(u32, bool)> = None;
