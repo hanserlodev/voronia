@@ -4,6 +4,7 @@ mod info;
 mod layers;
 mod modals;
 mod options;
+pub mod overviews;
 pub mod style;
 mod tools;
 
@@ -13,6 +14,7 @@ pub use info::show as info_tab;
 pub use layers::show as layers_tab;
 pub use modals::{export_modal, load_modal, new_map_modal, save_modal, NewMapForm};
 pub use options::show as options_tab;
+pub use overviews::{show_all as overviews_windows, OverviewsContext, OverviewsState};
 pub use style::show as style_tab;
 pub use tools::{show as tools_tab, BrushMode, ToolState, ToolsContext};
 

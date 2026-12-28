@@ -2,7 +2,7 @@ use vor_core::World;
 use vor_edit::{EditBuffer, SelectedEntity};
 use vor_render::{Camera, LayerFlags};
 
-use crate::ui::TabId;
+use crate::ui::{OverviewsState, TabId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrushMode {
@@ -42,6 +42,7 @@ pub struct ToolsContext<'a> {
     pub undo_requested: &'a mut bool,
     pub redo_requested: &'a mut bool,
     pub tool_state: &'a mut ToolState,
+    pub overviews: &'a mut OverviewsState,
     pub edit_buffer: &'a mut EditBuffer,
     pub active_tab: &'a mut TabId,
     pub picked_cell: Option<usize>,
@@ -51,6 +52,17 @@ pub struct ToolsContext<'a> {
 }
 
 pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
+    ui.heading("Overviews");
+    ui.horizontal_wrapped(|ui| {
+        ui.toggle_value(&mut ctx.overviews.show_states, "States");
+        ui.toggle_value(&mut ctx.overviews.show_provinces, "Provinces");
+        ui.toggle_value(&mut ctx.overviews.show_cultures, "Cultures");
+        ui.toggle_value(&mut ctx.overviews.show_religions, "Religions");
+        ui.toggle_value(&mut ctx.overviews.show_burgs, "Burgs");
+        ui.toggle_value(&mut ctx.overviews.show_diplomacy, "Diplomacy");
+    });
+
+    ui.separator();
     ui.heading("History");
     ui.horizontal(|ui| {
         if ui.button("Undo (Ctrl+Z)").clicked() {

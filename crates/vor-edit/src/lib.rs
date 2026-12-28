@@ -13,6 +13,7 @@ pub mod color;
 pub mod culture;
 pub mod error;
 pub mod province;
+pub mod religion;
 pub mod river;
 pub mod state;
 
@@ -22,6 +23,10 @@ pub use color::normalize_hex;
 pub use culture::{rename_culture, set_culture_color};
 pub use error::EditError;
 pub use province::{rename_province, set_province_color};
+pub use religion::{
+    remove_culture, remove_province, remove_religion, remove_state, rename_religion,
+    set_religion_color,
+};
 pub use river::{rename_river, set_river_width_factor};
 pub use state::{rename_state, set_state_color, set_state_form};
 

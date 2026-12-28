@@ -213,6 +213,8 @@ impl App {
         let layer_flags = state.layer_flags.clone();
         let active_tab = state.active_tab;
         let picked_cell = state.picked_cell;
+        let overviews = state.overviews.clone();
+        let tool_state = state.tool_state.clone();
 
         let mesh = build_fractal_landmass_mesh(
             &world.pack.vertices,
@@ -236,6 +238,8 @@ impl App {
         new_state.layer_flags = layer_flags;
         new_state.active_tab = active_tab;
         new_state.picked_cell = picked_cell;
+        new_state.overviews = overviews;
+        new_state.tool_state = tool_state;
         self.state = Some(new_state);
         window.request_redraw();
     }
@@ -292,6 +296,7 @@ struct State {
     last_autosave: Instant,
     edit_buffer: EditBuffer,
     tool_state: ui::ToolState,
+    overviews: ui::OverviewsState,
     dirty: bool,
     style_dirty: bool,
     active_tab: ui::TabId,
@@ -1096,6 +1101,7 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         last_autosave: Instant::now(),
         edit_buffer,
         tool_state: ui::ToolState::default(),
+        overviews: ui::OverviewsState::default(),
         dirty: false,
         style_dirty: false,
         texture_name,
@@ -1436,6 +1442,7 @@ impl State {
         let layer_flags = &mut self.layer_flags;
         let edit_buffer = &mut self.edit_buffer;
         let tool_state = &mut self.tool_state;
+        let overviews = &mut self.overviews;
         let dirty = &mut self.dirty;
         let show_export = &mut self.show_export_modal;
         let show_save = &mut self.show_save_modal;
@@ -1528,6 +1535,7 @@ impl State {
                                 undo_requested,
                                 redo_requested,
                                 tool_state,
+                                overviews,
                                 edit_buffer,
                                 active_tab,
                                 picked_cell,
@@ -1586,6 +1594,19 @@ impl State {
                         &surface_size,
                     );
                 });
+
+            // --- Floating FMG Overview Windows ---
+            ui::overviews_windows(
+                ctx,
+                ui::OverviewsContext {
+                    world,
+                    state: overviews,
+                    camera,
+                    edit_buffer,
+                    active_tab,
+                    dirty,
+                },
+            );
 
             // --- Modals (outside sidebar, centered) ---
             if *show_export {
