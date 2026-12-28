@@ -41,7 +41,7 @@ pollster = "0.3"
 bytemuck = { version = "1.21", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 glyphon = "0.6"
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "pollster"] }
 
 [profile.dev]
 panic = "unwind"
