@@ -170,3 +170,144 @@ pub fn delete_burg(world: &mut World, burg_id: u16) -> Result<(), EditError> {
     }
     Ok(())
 }
+
+/// Smooths `pack.cells.height` within `radius_px` of `center_cell` by blending each cell
+/// with the average of its neighbors. Returns count of modified cells.
+pub fn smooth_heightmap(
+    world: &mut World,
+    center_cell: usize,
+    radius_px: f32,
+    strength: f32,
+) -> usize {
+    let Some(&center) = world.pack.points.get(center_cell) else {
+        return 0;
+    };
+    let r2 = radius_px.max(1.0).powi(2);
+    let alpha = strength.clamp(0.05, 1.0);
+    let n = world.pack.points.len().min(world.pack.cells.height.len());
+    let orig = world.pack.cells.height.clone();
+    let mut changed = 0usize;
+
+    for i in 0..n {
+        let p = world.pack.points[i];
+        let dx = p[0] - center[0];
+        let dy = p[1] - center[1];
+        if dx * dx + dy * dy > r2 {
+            continue;
+        }
+        let Some(adj) = world.pack.cells.adjacency.get(i) else {
+            continue;
+        };
+        if adj.is_empty() {
+            continue;
+        }
+        let mut sum = 0.0_f32;
+        let mut cnt = 0usize;
+        for &nb in adj {
+            if let Some(&nh) = orig.get(nb as usize) {
+                sum += nh as f32;
+                cnt += 1;
+            }
+        }
+        if cnt == 0 {
+            continue;
+        }
+        let avg = sum / cnt as f32;
+        let next = (orig[i] as f32 * (1.0 - alpha) + avg * alpha)
+            .round()
+            .clamp(0.0, 100.0) as u8;
+        if next != world.pack.cells.height[i] {
+            world.pack.cells.height[i] = next;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Flattens `pack.cells.height` within `radius_px` of `center_cell` toward `target_height`.
+pub fn flatten_heightmap(
+    world: &mut World,
+    center_cell: usize,
+    radius_px: f32,
+    target_height: u8,
+    strength: f32,
+) -> usize {
+    let Some(&center) = world.pack.points.get(center_cell) else {
+        return 0;
+    };
+    let r = radius_px.max(1.0);
+    let r2 = r * r;
+    let alpha = strength.clamp(0.05, 1.0);
+    let target = target_height.min(100) as f32;
+    let n = world.pack.points.len().min(world.pack.cells.height.len());
+    let mut changed = 0usize;
+
+    for i in 0..n {
+        let p = world.pack.points[i];
+        let dx = p[0] - center[0];
+        let dy = p[1] - center[1];
+        let d2 = dx * dx + dy * dy;
+        if d2 > r2 {
+            continue;
+        }
+        let falloff = 1.0 - (d2.sqrt() / r);
+        let cur = world.pack.cells.height[i] as f32;
+        let next = (cur + (target - cur) * alpha * falloff)
+            .round()
+            .clamp(0.0, 100.0) as u8;
+        if next != world.pack.cells.height[i] {
+            world.pack.cells.height[i] = next;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Shifts all `pack.cells.height` values globally by `delta` (clamped 0..=100).
+pub fn shift_heightmap_global(world: &mut World, delta: i16) -> usize {
+    let mut changed = 0usize;
+    for h in &mut world.pack.cells.height {
+        let next = (*h as i16 + delta).clamp(0, 100) as u8;
+        if next != *h {
+            *h = next;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// Smooths the entire heightmap by one Laplacian pass.
+pub fn smooth_heightmap_global(world: &mut World, strength: f32) -> usize {
+    let alpha = strength.clamp(0.05, 1.0);
+    let n = world.pack.cells.height.len();
+    let orig = world.pack.cells.height.clone();
+    let mut changed = 0usize;
+    for i in 0..n {
+        let Some(adj) = world.pack.cells.adjacency.get(i) else {
+            continue;
+        };
+        if adj.is_empty() {
+            continue;
+        }
+        let mut sum = 0.0_f32;
+        let mut cnt = 0usize;
+        for &nb in adj {
+            if let Some(&nh) = orig.get(nb as usize) {
+                sum += nh as f32;
+                cnt += 1;
+            }
+        }
+        if cnt == 0 {
+            continue;
+        }
+        let avg = sum / cnt as f32;
+        let next = (orig[i] as f32 * (1.0 - alpha) + avg * alpha)
+            .round()
+            .clamp(0.0, 100.0) as u8;
+        if next != world.pack.cells.height[i] {
+            world.pack.cells.height[i] = next;
+            changed += 1;
+        }
+    }
+    changed
+}

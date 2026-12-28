@@ -10,6 +10,8 @@ pub enum BrushMode {
     None,
     RaiseTerrain,
     LowerTerrain,
+    SmoothTerrain,
+    FlattenTerrain,
     PaintStateBorder,
 }
 
@@ -18,6 +20,7 @@ pub struct ToolState {
     pub brush_mode: BrushMode,
     pub brush_radius: f32,
     pub brush_power: i16,
+    pub flatten_target: u8,
     pub target_state_id: u16,
     pub new_burg_name: String,
     pub status_msg: Option<String>,
@@ -29,6 +32,7 @@ impl Default for ToolState {
             brush_mode: BrushMode::None,
             brush_radius: 35.0,
             brush_power: 12,
+            flatten_target: 35,
             target_state_id: 1,
             new_burg_name: String::new(),
             status_msg: None,
@@ -68,6 +72,13 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
         ui.toggle_value(&mut ctx.overviews.show_markets, "Markets");
         ui.toggle_value(&mut ctx.overviews.show_deals, "Deals");
         ui.toggle_value(&mut ctx.overviews.show_production, "Production");
+        ui.toggle_value(&mut ctx.overviews.show_heightmap_editor, "Heightmap");
+        ui.toggle_value(&mut ctx.overviews.show_markers, "Markers");
+        ui.toggle_value(&mut ctx.overviews.show_notes, "Notes");
+        ui.toggle_value(&mut ctx.overviews.show_zones, "Zones");
+        ui.toggle_value(&mut ctx.overviews.show_namesbases, "Names");
+        ui.toggle_value(&mut ctx.overviews.show_charts, "Charts");
+        ui.toggle_value(&mut ctx.overviews.show_minimap, "Minimap");
     });
 
     ui.separator();

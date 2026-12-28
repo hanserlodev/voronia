@@ -56,6 +56,13 @@ pub struct OverviewsState {
     pub show_markets: bool,
     pub show_deals: bool,
     pub show_production: bool,
+    pub show_heightmap_editor: bool,
+    pub show_markers: bool,
+    pub show_notes: bool,
+    pub show_zones: bool,
+    pub show_namesbases: bool,
+    pub show_charts: bool,
+    pub show_minimap: bool,
 
     pub states_filter: String,
     pub provinces_filter: String,
@@ -71,6 +78,14 @@ pub struct OverviewsState {
     pub deals_type_filter: u8,
     pub deals_filter: String,
     pub production_filter: String,
+    pub new_marker_icon: String,
+    pub new_marker_kind: String,
+    pub new_marker_legend: String,
+    pub selected_note_id: Option<u32>,
+    pub selected_namebase_id: u16,
+    pub namebase_samples: Vec<String>,
+    pub namebase_sample_seed: u32,
+    pub charts_tab: u8,
 
     pub states_sort: SortState,
     pub provinces_sort: SortState,
@@ -132,7 +147,7 @@ pub(crate) fn focus_point(camera: &mut Camera, pos: [f32; 2]) {
     }
 }
 
-fn parse_hex_color32(hex: &str) -> egui::Color32 {
+pub(crate) fn parse_hex_color32(hex: &str) -> egui::Color32 {
     let s = hex.trim().trim_start_matches('#');
     if s.len() == 6 {
         let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(128);

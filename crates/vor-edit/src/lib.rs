@@ -18,7 +18,10 @@ pub mod river;
 pub mod state;
 pub mod world_env;
 
-pub use brush::{add_burg_at_cell, delete_burg, paint_heightmap, paint_state_border};
+pub use brush::{
+    add_burg_at_cell, delete_burg, flatten_heightmap, paint_heightmap, paint_state_border,
+    shift_heightmap_global, smooth_heightmap, smooth_heightmap_global,
+};
 pub use burg::{
     rename_burg, set_burg_features, set_burg_group, set_burg_kind, set_burg_population,
     toggle_burg_capital,

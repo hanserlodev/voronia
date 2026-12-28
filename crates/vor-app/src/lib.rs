@@ -1252,6 +1252,19 @@ impl State {
                                 self.tool_state.brush_radius,
                                 -self.tool_state.brush_power,
                             ),
+                            ui::BrushMode::SmoothTerrain => vor_edit::smooth_heightmap(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                0.5,
+                            ),
+                            ui::BrushMode::FlattenTerrain => vor_edit::flatten_heightmap(
+                                &mut self.world,
+                                cid,
+                                self.tool_state.brush_radius,
+                                self.tool_state.flatten_target,
+                                0.7,
+                            ),
                             ui::BrushMode::PaintStateBorder => vor_edit::paint_state_border(
                                 &mut self.world,
                                 cid,
@@ -1596,17 +1609,26 @@ impl State {
                 });
 
             // --- Floating FMG Overview Windows ---
+            let mut oc = ui::OverviewsContext {
+                world,
+                state: overviews,
+                camera,
+                edit_buffer,
+                active_tab,
+                dirty,
+            };
             ui::overviews_windows(
                 ctx,
                 ui::OverviewsContext {
-                    world,
-                    state: overviews,
-                    camera,
-                    edit_buffer,
-                    active_tab,
-                    dirty,
+                    world: oc.world,
+                    state: oc.state,
+                    camera: oc.camera,
+                    edit_buffer: oc.edit_buffer,
+                    active_tab: oc.active_tab,
+                    dirty: oc.dirty,
                 },
             );
+            ui::show_world_tools_windows(ctx, &mut oc, tool_state, picked_cell);
 
             // --- Modals (outside sidebar, centered) ---
             if *show_export {

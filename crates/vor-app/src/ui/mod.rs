@@ -8,6 +8,7 @@ mod options;
 pub mod overviews;
 pub mod style;
 mod tools;
+mod world_tools;
 
 pub use about::show as about_tab;
 pub use footer::show as footer_bar;
@@ -18,6 +19,7 @@ pub use options::show as options_tab;
 pub use overviews::{show_all as overviews_windows, OverviewsContext, OverviewsState};
 pub use style::show as style_tab;
 pub use tools::{show as tools_tab, BrushMode, ToolState, ToolsContext};
+pub use world_tools::show_world_tools_windows;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabId {
