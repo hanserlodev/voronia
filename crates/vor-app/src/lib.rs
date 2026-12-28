@@ -1425,10 +1425,32 @@ impl State {
                 .get(bi as usize)
                 .map(|b| b.name.as_str())
                 .unwrap_or("?");
-            format!(
-                "Cell #{cid}  ·  Height: {height_m:.*}{}  ·  Biome: {biome}",
-                0, world.settings.height_unit
-            )
+            let mut parts = vec![
+                format!("Cell #{cid}"),
+                format!("{height_m:.0}{}", world.settings.height_unit),
+                biome.to_string(),
+            ];
+            let sid = world.pack.cells.state.get(cid).copied().unwrap_or(0);
+            if sid > 0 {
+                if let Some(s) = world.states.iter().find(|s| s.id == sid && !s.removed) {
+                    parts.push(s.name.clone());
+                }
+            }
+            let bid = world.pack.cells.burg.get(cid).copied().unwrap_or(0);
+            if bid > 0 {
+                if let Some(b) = world.burgs.iter().find(|b| b.id == bid && !b.removed) {
+                    parts.push(format!("Burg: {}", b.name));
+                }
+            }
+            let rid = world.pack.cells.river.get(cid).copied().unwrap_or(0);
+            if rid > 0 {
+                if let Some(r) = world.rivers.iter().find(|r| r.id == rid) {
+                    if !r.name.is_empty() {
+                        parts.push(format!("River: {}", r.name));
+                    }
+                }
+            }
+            parts.join("  ·  ")
         });
 
         // Destructure mutable refs to pass into the FnOnce closure
@@ -1479,6 +1501,7 @@ impl State {
         let export_state_labels_overlay = &self.state_labels_overlay;
         let export_texture_shift = *texture_shift;
 
+        let cursor_screen = self.cursor_screen;
         let output = self.egui_ctx.run(raw_input, |ctx| {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z)) {
                 *undo_requested = true;
@@ -1487,10 +1510,70 @@ impl State {
                 *redo_requested = true;
             }
 
-            // Cell tooltip (Azgaar-style): small box under the cursor.
+            // FMG-style keyboard shortcuts when not typing in a text input
+            if !ctx.wants_keyboard_input() {
+                if ctx.input(|i| {
+                    i.key_pressed(egui::Key::Num0)
+                        || i.key_pressed(egui::Key::Home)
+                        || i.key_pressed(egui::Key::F)
+                }) {
+                    camera.frame_bounds(mesh_bounds_min, mesh_bounds_max);
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::M)) {
+                    overviews.show_minimap = !overviews.show_minimap;
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    tool_state.brush_mode = ui::BrushMode::None;
+                    *show_export = false;
+                    *show_save = false;
+                    *show_load = false;
+                    *show_new = false;
+                }
+                let pan_step = camera.extent_y * 0.08;
+                if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                    camera.center[1] -= pan_step;
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                    camera.center[1] += pan_step;
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
+                    camera.center[0] -= pan_step;
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
+                    camera.center[0] += pan_step;
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals))
+                {
+                    camera.extent_y = (camera.extent_y * 0.8).max(10.0);
+                }
+                if ctx.input(|i| i.key_pressed(egui::Key::Minus)) {
+                    camera.extent_y = (camera.extent_y * 1.25).min(5000.0);
+                }
+            }
+
+            // Live brush radius cursor circle when a terrain/border brush is active
+            if tool_state.brush_mode != ui::BrushMode::None {
+                let px_per_world = surface_size[1] / camera.extent_y.max(1.0);
+                let r_screen = (tool_state.brush_radius * px_per_world).max(4.0);
+                let stroke_col = match tool_state.brush_mode {
+                    ui::BrushMode::RaiseTerrain => egui::Color32::from_rgb(80, 220, 120),
+                    ui::BrushMode::LowerTerrain => egui::Color32::from_rgb(235, 95, 95),
+                    ui::BrushMode::SmoothTerrain => egui::Color32::from_rgb(80, 200, 240),
+                    ui::BrushMode::FlattenTerrain => egui::Color32::from_rgb(245, 195, 70),
+                    ui::BrushMode::PaintStateBorder => egui::Color32::from_rgb(220, 110, 245),
+                    ui::BrushMode::None => egui::Color32::TRANSPARENT,
+                };
+                ctx.debug_painter().circle_stroke(
+                    egui::pos2(cursor_screen[0], cursor_screen[1]),
+                    r_screen,
+                    egui::Stroke::new(1.5_f32, stroke_col),
+                );
+            }
+
+            // Cell tooltip (Azgaar-style): dynamically sized pill at bottom center.
             if let Some(text) = &hover_text {
                 let painter = ctx.debug_painter();
-                let w = 280.0;
+                let w = (text.len() as f32 * 6.8 + 24.0).clamp(240.0, surface_size[0] - 280.0);
                 let h = 24.0;
                 let x = (surface_size[0] - w) * 0.5;
                 let y = surface_size[1] - 44.0;

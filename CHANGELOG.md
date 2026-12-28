@@ -4,6 +4,21 @@ Todas las versiones notables de Voronia se documentan en este archivo. El format
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+Paridad completa de ventanas, editores y vistas generales de Azgaar FMG + pulido visual y de UX.
+
+### Added
+
+- **Overviews flotantes estilo FMG** (`Tools → Overviews`): `States`, `Provinces`, `Cultures`, `Religions`, `Burgs`, `Diplomacy` (solo lectura), `Rivers`, `Biomes`, `Lakes`, `Routes`, `Goods`, `Markets` (con panel de stock/precios), `Trade Deals`, `Production`, `Heightmap Editor`, `Markers`, `Notes`, `Zones`, `Namesbases` (con generador de muestras), `Charts` y `Minimap` interactivo.
+- **Editores completos**: `Burg` (población, grupo, tipo, toggles MFCG Citadel/Plaza/Walls/Shanty/Temple), `Biome` (color/habitability/cost), `Lake` (grupo), `River` (tipo/width/borrado), `Heightmap` (pinceles `Raise`/`Lower`/`Smooth`/`Flatten`, transformaciones globales y recálculo de biomas y ríos).
+- **Pulido de UX FMG**: atajos de teclado (`0`/`Home`/`F` reset zoom, `M` minimapa, flechas pan, `+`/`-` zoom, `Esc` desactiva pincel/modales), círculo de radio de pincel en vivo sobre el cursor y barra inferior enriquecida (celda, altura, bioma, estado, burg y río).
+
+### Fixed
+
+- Eliminadas las franjas horizontales y esquinas blancas fuera de la costa fractal en `landmass` y `heightmap`.
+- Coordenadas cuadradas 1:1 según proporción del canvas, placas `#goodsBurgs` compactas con autoescala por zoom y contraste de batimetría oceánica ajustado a FMG.
+
 ## [0.4.0] - 2026-12-02
 
 Generación procedural nativa completa, economía/rutas/animación de comercio, corrección de paridad visual e hidrológica de ríos, y herramientas funcionales de edición en UI.

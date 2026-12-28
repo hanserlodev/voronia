@@ -1,6 +1,6 @@
 # Voronia — Current state
 
-> Last updated: 2 December 2026 · version `0.3.0`
+> Last updated: 27 December 2026 · version `0.5.0`
 >
 > This is the **functional** status (what works, what is partial, what is
 > missing). For the code map see [`architecture.md`](architecture.md); for the
