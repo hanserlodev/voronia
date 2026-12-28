@@ -86,6 +86,9 @@ pub struct OverviewsState {
     pub namebase_samples: Vec<String>,
     pub namebase_sample_seed: u32,
     pub charts_tab: u8,
+    pub hm_regenerate_all: bool,
+    pub hm_template_idx: usize,
+    pub hm_salt: u32,
 
     pub states_sort: SortState,
     pub provinces_sort: SortState,

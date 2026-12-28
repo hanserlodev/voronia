@@ -341,6 +341,19 @@ impl<'a> HeightmapGenerator<'a> {
         }
     }
 
+    /// Seeds the generator with an existing height array (for interactive editing tools).
+    pub fn with_heights(mut self, heights: Vec<u8>) -> Self {
+        if heights.len() == self.points.len() {
+            self.heights = heights;
+        }
+        self
+    }
+
+    /// Consumes the generator and returns the resulting heights.
+    pub fn into_heights(self) -> Vec<u8> {
+        self.heights
+    }
+
     /// `HeightmapGenerator.generate(graph)` for a built-in template.
     pub fn from_template(mut self, template: HeightmapTemplate) -> Vec<u8> {
         for step in template.script().lines() {

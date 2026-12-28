@@ -446,6 +446,225 @@ pub fn validate_world(world: &World) -> Result<()> {
     Ok(())
 }
 
+/// Applies an FMG `HeightmapGenerator` procedural tool (`Hill`, `Pit`, `Range`,
+/// `Trough`, `Strait`, `Mask`, `Invert`) onto `world.grid.cells.height` and
+/// rebuilds the pack coastlines (`reGraph`).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_heightmap_stamp(
+    world: &mut World,
+    tool: &str,
+    a2: &str,
+    a3: &str,
+    a4: &str,
+    a5: &str,
+    salt: u32,
+    regenerate_all: bool,
+) {
+    vor_edit::sync_pack_to_grid_heights(world);
+    let points: Vec<[f64; 2]> = world
+        .grid
+        .points
+        .iter()
+        .map(|p| [p[0] as f64, p[1] as f64])
+        .collect();
+    let seed = format!("{}-hm-{salt}", world.header.seed);
+    let mut gen = vor_sim::heightmap::HeightmapGenerator::new(
+        &points,
+        &world.grid.vertices.cell_neighbors,
+        world.grid.cells_x,
+        world.grid.cells_y,
+        world.grid.spacing as f64,
+        world.grid.width as f64,
+        world.grid.height as f64,
+        world.grid.points.len() as u32,
+        &seed,
+    )
+    .with_heights(world.grid.cells.height.clone());
+    gen.add_step(tool, a2, a3, a4, a5);
+    world.grid.cells.height = gen.into_heights();
+    rebuild_from_grid_heights(world, regenerate_all);
+}
+
+/// Replaces `world.grid.cells.height` with one of the 14 FMG heightmap templates
+/// and rebuilds coastlines (`reGraph`).
+pub fn apply_heightmap_template(
+    world: &mut World,
+    template: vor_sim::heightmap::HeightmapTemplate,
+    salt: u32,
+    regenerate_all: bool,
+) {
+    let points: Vec<[f64; 2]> = world
+        .grid
+        .points
+        .iter()
+        .map(|p| [p[0] as f64, p[1] as f64])
+        .collect();
+    let seed = format!("{}-tpl-{salt}", world.header.seed);
+    let gen = vor_sim::heightmap::HeightmapGenerator::new(
+        &points,
+        &world.grid.vertices.cell_neighbors,
+        world.grid.cells_x,
+        world.grid.cells_y,
+        world.grid.spacing as f64,
+        world.grid.width as f64,
+        world.grid.height as f64,
+        world.grid.points.len() as u32,
+        &seed,
+    );
+    world.grid.cells.height = gen.from_template(template);
+    rebuild_from_grid_heights(world, regenerate_all);
+}
+
+/// Re-runs `markup_grid` → climate → `re_graph` → `markup_pack` → hydrology → biomes
+/// from the current `world.grid.cells.height`, updating coastlines and islands.
+///
+/// - `regenerate_all == true` (FMG Erase mode): regenerates full human geography, routes & economy.
+/// - `regenerate_all == false` (FMG Keep mode): preserves states/cultures/religions/provinces/burgs
+///   by projecting them onto the new land pack cells via `grid_id`.
+pub fn rebuild_from_grid_heights(world: &mut World, regenerate_all: bool) {
+    // Snapshot old grid_id -> entity mappings for Keep mode
+    let n_grid = world.grid.points.len();
+    let mut old_state = vec![0u16; n_grid];
+    let mut old_culture = vec![0u16; n_grid];
+    let mut old_religion = vec![0u16; n_grid];
+    let mut old_province = vec![0u16; n_grid];
+    if !regenerate_all {
+        let n_pack = world.pack.cells.grid_id.len();
+        for i in 0..n_pack {
+            let gid = world.pack.cells.grid_id[i] as usize;
+            if gid < n_grid {
+                old_state[gid] = world.pack.cells.state.get(i).copied().unwrap_or(0);
+                old_culture[gid] = world.pack.cells.culture.get(i).copied().unwrap_or(0);
+                old_religion[gid] = world.pack.cells.religion.get(i).copied().unwrap_or(0);
+                old_province[gid] = world.pack.cells.province.get(i).copied().unwrap_or(0);
+            }
+        }
+    }
+
+    // 1. Markup grid features + climate
+    vor_sim::features::markup_grid(&mut world.grid);
+    let options = WorldgenOptions::randomized(&world.header.seed, n_grid as u32);
+    vor_sim::climate::calculate_temperatures(&mut world.grid, &options.climate);
+    vor_sim::climate::generate_precipitation(&mut world.grid, &options.climate, &world.header.seed);
+
+    // 2. Rebuild Voronoi for grid and run `re_graph`
+    let points: Vec<[f64; 2]> = world
+        .grid
+        .points
+        .iter()
+        .map(|p| [p[0] as f64, p[1] as f64])
+        .collect();
+    let boundary: Vec<[f64; 2]> = world
+        .grid
+        .boundary
+        .iter()
+        .map(|p| [p[0] as f64, p[1] as f64])
+        .collect();
+    let mut all_pts = Vec::with_capacity(points.len() + boundary.len());
+    all_pts.extend_from_slice(&points);
+    all_pts.extend_from_slice(&boundary);
+    let flat_coords: Vec<f64> = all_pts.iter().flat_map(|p| [p[0], p[1]]).collect();
+    let delaunay = vor_import::geometry::delaunay::triangulate(&flat_coords);
+    let voronoi =
+        vor_import::geometry::voronoi::calculate_voronoi(&delaunay, &all_pts, points.len() as u32);
+
+    let feature_kinds: Vec<FeatureType> = world.grid.features.iter().map(|f| f.kind).collect();
+    let (mut pack, _new_points) = vor_import::regraph::re_graph(
+        &points,
+        &boundary,
+        &voronoi,
+        &world.grid.cells.height,
+        &world.grid.cells.water_type,
+        &world.grid.cells.feature_id,
+        &feature_kinds,
+        world.grid.spacing as f64,
+    );
+
+    if regenerate_all {
+        let mut names = NameGenerator::new();
+        let catalogs = vor_sim::worldgen::populate(
+            &mut pack,
+            &world.grid,
+            &world.header.seed,
+            &options,
+            &mut names,
+        );
+        world.pack = pack;
+        world.biomes = catalogs.biomes;
+        world.cultures = catalogs.cultures;
+        world.states = catalogs.states;
+        world.burgs = catalogs.burgs;
+        world.religions = catalogs.religions;
+        world.provinces = catalogs.provinces;
+        world.rivers = catalogs.rivers;
+        world.goods = catalogs.goods;
+        world.markets = catalogs.markets;
+        world.deals = catalogs.deals;
+        world.routes.clear();
+        add_routes(world);
+    } else {
+        vor_sim::features::markup_pack(&mut pack);
+        vor_sim::features::define_groups(&mut pack, n_grid);
+        let mut rivers =
+            vor_sim::river::RiverGenerator::generate(&mut pack, &world.grid, false, &[]);
+        for r in &mut rivers {
+            if r.name.is_empty() {
+                r.name = format!("River {}", r.id);
+            }
+        }
+        vor_sim::biomes::define_biomes(&mut pack, &world.grid);
+
+        let n_pack = pack.cells.len();
+        pack.cells.state = vec![0; n_pack];
+        pack.cells.culture = vec![0; n_pack];
+        pack.cells.religion = vec![0; n_pack];
+        pack.cells.province = vec![0; n_pack];
+        pack.cells.burg = vec![0; n_pack];
+
+        for i in 0..n_pack {
+            if pack.cells.height.get(i).copied().unwrap_or(0) < 20 {
+                continue;
+            }
+            let gid = pack.cells.grid_id.get(i).copied().unwrap_or(0) as usize;
+            if gid < n_grid {
+                pack.cells.state[i] = old_state[gid];
+                pack.cells.culture[i] = old_culture[gid];
+                pack.cells.religion[i] = old_religion[gid];
+                pack.cells.province[i] = old_province[gid];
+            }
+        }
+
+        // Re-snap burgs to nearest land pack cell (mark removed if now submerged)
+        for b in &mut world.burgs {
+            if b.id == 0 || b.removed {
+                continue;
+            }
+            let mut best: Option<(usize, f32)> = None;
+            for (ci, p) in pack.points.iter().enumerate() {
+                if pack.cells.height.get(ci).copied().unwrap_or(0) < 20 {
+                    continue;
+                }
+                let d2 = (p[0] - b.position[0]).powi(2) + (p[1] - b.position[1]).powi(2);
+                if d2 < 400.0 && best.is_none_or(|(_, bd)| d2 < bd) {
+                    best = Some((ci, d2));
+                }
+            }
+            if let Some((ci, _)) = best {
+                b.cell = ci as u32;
+                b.position = pack.points[ci];
+                pack.cells.burg[ci] = b.id;
+            } else {
+                b.removed = true;
+            }
+        }
+
+        world.pack = pack;
+        world.rivers = rivers;
+        world.routes.clear();
+        add_routes(world);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,5 +728,15 @@ mod tests {
                 template.name()
             );
         }
+    }
+
+    #[test]
+    fn heightmap_stamp_and_regraph_keep_world_valid() {
+        let request = small_request("regraph-test");
+        let mut world = generate_world(&request).expect("world");
+        apply_heightmap_stamp(&mut world, "Hill", "1", "50", "40-60", "40-60", 1, false);
+        validate_world(&world).expect("valid after Keep reGraph");
+        let mesh = landmass_mesh(&world);
+        assert!(!mesh.indices.is_empty());
     }
 }

@@ -311,3 +311,19 @@ pub fn smooth_heightmap_global(world: &mut World, strength: f32) -> usize {
     }
     changed
 }
+
+/// Copies all current `pack.cells.height` values into their corresponding `grid.cells.height`.
+pub fn sync_pack_to_grid_heights(world: &mut World) {
+    let n = world
+        .pack
+        .cells
+        .height
+        .len()
+        .min(world.pack.cells.grid_id.len());
+    for i in 0..n {
+        let gid = world.pack.cells.grid_id[i] as usize;
+        if let Some(gh) = world.grid.cells.height.get_mut(gid) {
+            *gh = world.pack.cells.height[i];
+        }
+    }
+}

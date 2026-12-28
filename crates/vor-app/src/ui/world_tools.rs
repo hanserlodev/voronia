@@ -79,6 +79,140 @@ fn show_heightmap_window(
             }
 
             ui.separator();
+            ui.heading("Rebuild Mode");
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut oc.state.hm_regenerate_all, false, "Keep Countries");
+                ui.selectable_value(&mut oc.state.hm_regenerate_all, true, "Regenerate All");
+            });
+
+            ui.separator();
+            ui.heading("FMG Procedural Tools");
+            let regen = oc.state.hm_regenerate_all;
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("+ Hill").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    crate::worldgen::apply_heightmap_stamp(
+                        oc.world,
+                        "Hill",
+                        "1",
+                        "40-60",
+                        "20-80",
+                        "20-80",
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+                if ui.button("+ Pit").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    crate::worldgen::apply_heightmap_stamp(
+                        oc.world,
+                        "Pit",
+                        "1",
+                        "25-45",
+                        "20-80",
+                        "20-80",
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+                if ui.button("+ Range").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    crate::worldgen::apply_heightmap_stamp(
+                        oc.world,
+                        "Range",
+                        "1",
+                        "45-65",
+                        "15-85",
+                        "15-85",
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+                if ui.button("+ Trough").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    crate::worldgen::apply_heightmap_stamp(
+                        oc.world,
+                        "Trough",
+                        "1",
+                        "30-50",
+                        "15-85",
+                        "15-85",
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+                if ui.button("+ Strait").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    crate::worldgen::apply_heightmap_stamp(
+                        oc.world,
+                        "Strait",
+                        "4-8",
+                        "vertical",
+                        "0",
+                        "0",
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+                if ui.button("Mask Edges").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    crate::worldgen::apply_heightmap_stamp(
+                        oc.world,
+                        "Mask",
+                        "2",
+                        "0",
+                        "0",
+                        "0",
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+                if ui.button("Invert X").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    crate::worldgen::apply_heightmap_stamp(
+                        oc.world,
+                        "Invert",
+                        "1",
+                        "x",
+                        "0",
+                        "0",
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+            });
+
+            ui.horizontal(|ui| {
+                let templates = vor_sim::heightmap::HeightmapTemplate::ALL;
+                let idx = oc.state.hm_template_idx.min(templates.len() - 1);
+                egui::ComboBox::from_id_salt("hm_template_combo")
+                    .selected_text(templates[idx].name())
+                    .show_ui(ui, |ui| {
+                        for (i, t) in templates.iter().enumerate() {
+                            ui.selectable_value(&mut oc.state.hm_template_idx, i, t.name());
+                        }
+                    });
+                if ui.button("Apply Template").clicked() {
+                    oc.state.hm_salt = oc.state.hm_salt.wrapping_add(1);
+                    let tpl = templates[oc.state.hm_template_idx.min(templates.len() - 1)];
+                    crate::worldgen::apply_heightmap_template(
+                        oc.world,
+                        tpl,
+                        oc.state.hm_salt,
+                        regen,
+                    );
+                    *oc.dirty = true;
+                }
+            });
+
+            ui.separator();
             ui.heading("Global Transforms");
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Raise All (+5)").clicked()
@@ -99,27 +233,14 @@ fn show_heightmap_window(
             });
 
             if ui
-                .button("Recalculate Biomes & Rivers")
-                .on_hover_text("Re-runs biome classification and river hydrology on edited terrain")
+                .button("Apply & Rebuild Coastlines (reGraph)")
+                .on_hover_text(
+                    "Syncs painted heights to the grid, runs reGraph to redraw coastlines/islands, and updates rivers & biomes",
+                )
                 .clicked()
             {
-                let n = oc.world.pack.cells.len();
-                oc.world.pack.cells.river = vec![0; n];
-                oc.world.pack.cells.confluence = vec![0; n];
-                oc.world.pack.cells.flux = vec![0; n];
-                let mut rivers = vor_sim::river::RiverGenerator::generate(
-                    &mut oc.world.pack,
-                    &oc.world.grid,
-                    false,
-                    &[],
-                );
-                for r in &mut rivers {
-                    if r.name.is_empty() {
-                        r.name = format!("River {}", r.id);
-                    }
-                }
-                oc.world.rivers = rivers;
-                vor_sim::biomes::define_biomes(&mut oc.world.pack, &oc.world.grid);
+                vor_edit::sync_pack_to_grid_heights(oc.world);
+                crate::worldgen::rebuild_from_grid_heights(oc.world, oc.state.hm_regenerate_all);
                 *oc.dirty = true;
             }
 
