@@ -63,6 +63,11 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
         ui.toggle_value(&mut ctx.overviews.show_rivers, "Rivers");
         ui.toggle_value(&mut ctx.overviews.show_biomes, "Biomes");
         ui.toggle_value(&mut ctx.overviews.show_lakes, "Lakes");
+        ui.toggle_value(&mut ctx.overviews.show_routes, "Routes");
+        ui.toggle_value(&mut ctx.overviews.show_goods, "Goods");
+        ui.toggle_value(&mut ctx.overviews.show_markets, "Markets");
+        ui.toggle_value(&mut ctx.overviews.show_deals, "Deals");
+        ui.toggle_value(&mut ctx.overviews.show_production, "Production");
     });
 
     ui.separator();

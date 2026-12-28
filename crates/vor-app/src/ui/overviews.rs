@@ -24,7 +24,7 @@ impl SortState {
         }
     }
 
-    fn header(&mut self, ui: &mut egui::Ui, col: usize, label: &str) {
+    pub(crate) fn header(&mut self, ui: &mut egui::Ui, col: usize, label: &str) {
         let text = if self.col == col {
             if self.asc {
                 format!("{label} ▲")
@@ -51,6 +51,11 @@ pub struct OverviewsState {
     pub show_rivers: bool,
     pub show_biomes: bool,
     pub show_lakes: bool,
+    pub show_routes: bool,
+    pub show_goods: bool,
+    pub show_markets: bool,
+    pub show_deals: bool,
+    pub show_production: bool,
 
     pub states_filter: String,
     pub provinces_filter: String,
@@ -60,6 +65,12 @@ pub struct OverviewsState {
     pub burgs_filter: String,
     pub burgs_state_filter: u16,
     pub rivers_filter: String,
+    pub routes_group_filter: u8,
+    pub goods_filter: String,
+    pub selected_market_id: Option<u16>,
+    pub deals_type_filter: u8,
+    pub deals_filter: String,
+    pub production_filter: String,
 
     pub states_sort: SortState,
     pub provinces_sort: SortState,
@@ -67,6 +78,10 @@ pub struct OverviewsState {
     pub religions_sort: SortState,
     pub burgs_sort: SortState,
     pub rivers_sort: SortState,
+    pub routes_sort: SortState,
+    pub goods_sort: SortState,
+    pub deals_sort: SortState,
+    pub production_sort: SortState,
     pub biome_color_edits: HashMap<u8, String>,
 }
 
@@ -107,9 +122,10 @@ pub fn show_all(ctx: &egui::Context, mut oc: OverviewsContext<'_>) {
     if oc.state.show_lakes {
         show_lakes_window(ctx, &mut oc);
     }
+    crate::ui::economy_overviews::show_economy_windows(ctx, &mut oc);
 }
 
-fn focus_point(camera: &mut Camera, pos: [f32; 2]) {
+pub(crate) fn focus_point(camera: &mut Camera, pos: [f32; 2]) {
     if pos[0].is_finite() && pos[1].is_finite() && (pos[0] != 0.0 || pos[1] != 0.0) {
         camera.center = pos;
         camera.extent_y = camera.extent_y.clamp(40.0, 260.0);
@@ -127,7 +143,7 @@ fn parse_hex_color32(hex: &str) -> egui::Color32 {
     egui::Color32::GRAY
 }
 
-fn color_swatch(ui: &mut egui::Ui, hex: &str) {
+pub(crate) fn color_swatch(ui: &mut egui::Ui, hex: &str) {
     let color = parse_hex_color32(hex);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 2.0, color);
@@ -138,7 +154,7 @@ fn color_swatch(ui: &mut egui::Ui, hex: &str) {
     );
 }
 
-fn fmt_pop(pop: f32) -> String {
+pub(crate) fn fmt_pop(pop: f32) -> String {
     if pop >= 1_000_000.0 {
         format!("{:.2}M", pop / 1_000_000.0)
     } else if pop >= 1_000.0 {
