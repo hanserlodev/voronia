@@ -133,7 +133,7 @@ impl ApplicationHandler for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        let (pending, reload, undo, redo) = {
+        let (pending, pending_load, reload, undo, redo) = {
             let Some(state) = self.state.as_mut() else {
                 return;
             };
@@ -142,6 +142,7 @@ impl ApplicationHandler for App {
             }
             (
                 state.pending_new_map.take(),
+                state.pending_load_path.take(),
                 state.reload_requested,
                 state.undo_requested,
                 state.redo_requested,
@@ -150,6 +151,8 @@ impl ApplicationHandler for App {
 
         if let Some(request) = pending {
             self.start_new_map(request);
+        } else if let Some(path) = pending_load {
+            self.load_map_from_path(path);
         } else if undo {
             self.undo();
         } else if redo {
@@ -271,6 +274,54 @@ impl App {
             Err(e) => tracing::error!("native generation failed: {e}"),
         }
     }
+
+    /// Loads a `.map` or `.vorn` file from disk and replaces the active world.
+    fn load_map_from_path(&mut self, path: PathBuf) {
+        if self.state.is_none() {
+            return;
+        }
+        match load_world_file(&path) {
+            Ok(world) => {
+                tracing::info!(
+                    "loaded map {}: {} states, {} burgs",
+                    path.display(),
+                    world.states.len().saturating_sub(1),
+                    world.burgs.len().saturating_sub(1)
+                );
+                if let Some(state) = self.state.as_mut() {
+                    state.map_path = path.clone();
+                    state
+                        .window
+                        .set_title(&format!("Voronia -- {}", path.display()));
+                }
+                self.last_world = Some(world.clone());
+                self.undo_stack.clear();
+                self.redo_stack.clear();
+                self.reload_with_world(world);
+                if let Some(state) = self.state.as_mut() {
+                    state
+                        .camera
+                        .frame_bounds(state.mesh_bounds_min, state.mesh_bounds_max);
+                }
+            }
+            Err(e) => tracing::error!("failed to load {}: {e}", path.display()),
+        }
+    }
+}
+
+fn load_world_file(path: &std::path::Path) -> anyhow::Result<World> {
+    if path.extension().is_some_and(|e| e == "vorn") {
+        let (world, _meta) =
+            vor_format::load::load(path).map_err(|e| anyhow::anyhow!("load .vorn: {e}"))?;
+        Ok(world)
+    } else {
+        let bytes = std::fs::read(path)?;
+        let raw = vor_import::mapfile::raw::parse(&bytes)
+            .map_err(|e| anyhow::anyhow!("parse .map: {e}"))?;
+        Ok(vor_import::mapfile::Loader::load(&raw)
+            .map_err(|e| anyhow::anyhow!("Loader::load: {e}"))?
+            .world)
+    }
 }
 
 struct State {
@@ -307,6 +358,7 @@ struct State {
     /// "New Map" dialog fields + pending generation request.
     new_map_form: ui::NewMapForm,
     pending_new_map: Option<worldgen::NewMapRequest>,
+    pending_load_path: Option<PathBuf>,
     texture_name: String,
     /// FMG `data-x`/`data-y` paper shift, world units.
     texture_shift: [f32; 2],
@@ -1179,6 +1231,7 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         show_new_modal: false,
         new_map_form: ui::NewMapForm::default(),
         pending_new_map: None,
+        pending_load_path: None,
     }
 }
 
@@ -1528,6 +1581,8 @@ impl State {
         let show_new = &mut self.show_new_modal;
         let new_map_form = &mut self.new_map_form;
         let pending_new_map = &mut self.pending_new_map;
+        let pending_load_path = &mut self.pending_load_path;
+        let map_path_mut = &mut self.map_path;
         let undo_requested = &mut self.undo_requested;
         let redo_requested = &mut self.redo_requested;
         let autosave_enabled = &mut self.autosave_enabled;
@@ -1808,10 +1863,16 @@ impl State {
                 );
             }
             if *show_save {
-                ui::save_modal(ctx, show_save, world, &vorn_save_path, autosave_enabled);
+                if let Some(new_path) =
+                    ui::save_modal(ctx, show_save, world, &vorn_save_path, autosave_enabled)
+                {
+                    *map_path_mut = new_path;
+                }
             }
             if *show_load {
-                ui::load_modal(ctx, show_load);
+                if let Some(path) = ui::load_modal(ctx, show_load) {
+                    *pending_load_path = Some(path);
+                }
             }
             if *show_new {
                 if let Some(request) = ui::new_map_modal(ctx, show_new, new_map_form) {

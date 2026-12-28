@@ -1,13 +1,13 @@
 //! Export / Save / Load / New-Map modals (egui windows).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::png_export::ExportOverlays;
 use vor_core::World;
 use vor_render::layers::DynamicLayerIds;
 use vor_render::{Camera, LayerFlags, Renderer};
 
-/// Export modal — PNG / SVG / JSON (JSON deferred).
+/// Export modal — PNG / SVG with native OS save-file dialog + quick export.
 #[allow(clippy::too_many_arguments)]
 pub fn export_modal(
     ctx: &egui::Context,
@@ -20,22 +20,26 @@ pub fn export_modal(
     vorn_save_path: &Path,
     world: &World,
 ) {
-    let mut fmt = 0; // 0=PNG, 1=SVG, 2=JSON
     egui::Window::new("Export")
         .open(show)
-        .default_size([280.0, 200.0])
+        .default_size([320.0, 210.0])
         .show(ctx, |ui| {
-            ui.label("Format:");
+            let default_stem = vorn_save_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("voronia_map");
+
+            ui.label("Export current map view or vector document:");
+            ui.add_space(6.0);
+
             ui.horizontal(|ui| {
-                ui.radio_value(&mut fmt, 0, "PNG");
-                ui.radio_value(&mut fmt, 1, "SVG");
-                ui.radio_value(&mut fmt, 2, "JSON");
-            });
-            ui.separator();
-            if ui.button("Export").clicked() {
-                match fmt {
-                    0 => {
-                        let path = vorn_save_path.with_extension("png");
+                if ui.button("Export PNG…").clicked() {
+                    let chosen = rfd::FileDialog::new()
+                        .set_title("Export PNG")
+                        .add_filter("PNG Image", &["png"])
+                        .set_file_name(format!("{default_stem}.png"))
+                        .save_file();
+                    if let Some(path) = chosen {
                         match crate::png_export::export_png(
                             renderer,
                             camera,
@@ -50,53 +54,137 @@ pub fn export_modal(
                             Err(e) => tracing::warn!("PNG failed: {e}"),
                         }
                     }
-                    1 => {
-                        let path = vorn_save_path.with_extension("svg");
+                }
+                if ui.button("Quick PNG").clicked() {
+                    let path = vorn_save_path.with_extension("png");
+                    match crate::png_export::export_png(
+                        renderer,
+                        camera,
+                        layer_flags,
+                        dyn_ids,
+                        overlays,
+                        camera.extent_y as u32 * 2,
+                        camera.extent_y as u32,
+                        &path,
+                    ) {
+                        Ok(()) => tracing::info!("PNG exported: {}", path.display()),
+                        Err(e) => tracing::warn!("PNG failed: {e}"),
+                    }
+                }
+            });
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Export SVG…").clicked() {
+                    let chosen = rfd::FileDialog::new()
+                        .set_title("Export SVG")
+                        .add_filter("SVG Vector", &["svg"])
+                        .set_file_name(format!("{default_stem}.svg"))
+                        .save_file();
+                    if let Some(path) = chosen {
                         match crate::svg_export::export_svg(world, &path) {
                             Ok(()) => tracing::info!("SVG exported: {}", path.display()),
                             Err(e) => tracing::warn!("SVG failed: {e}"),
                         }
                     }
-                    2 => {
-                        tracing::info!("JSON export not implemented yet");
-                    }
-                    _ => {}
                 }
-            }
+                if ui.button("Quick SVG").clicked() {
+                    let path = vorn_save_path.with_extension("svg");
+                    match crate::svg_export::export_svg(world, &path) {
+                        Ok(()) => tracing::info!("SVG exported: {}", path.display()),
+                        Err(e) => tracing::warn!("SVG failed: {e}"),
+                    }
+                }
+            });
+
+            ui.separator();
+            ui.small(format!(
+                "Default folder: {}",
+                vorn_save_path
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| ".".to_string())
+            ));
         });
 }
 
-/// Save modal — manual `.vorn` save + autosave toggle.
+/// Save modal — manual `.vorn` save, Save As via native OS dialog, and autosave toggle.
+/// Returns `Some(new_path)` if the user saved to a new file path.
 pub fn save_modal(
     ctx: &egui::Context,
     show: &mut bool,
     world: &World,
     vorn_save_path: &Path,
     autosave_enabled: &mut bool,
-) {
+) -> Option<PathBuf> {
+    let mut saved_as = None;
     egui::Window::new("Save")
         .open(show)
-        .default_size([280.0, 160.0])
+        .default_size([320.0, 170.0])
         .show(ctx, |ui| {
+            ui.small(format!("Target: {}", vorn_save_path.display()));
+            ui.add_space(4.0);
             ui.checkbox(autosave_enabled, "Autosave every 60s");
-            if ui.button("Save now").clicked() {
-                match vor_format::save::save_world(vorn_save_path, world) {
-                    Ok(()) => tracing::info!("Saved: {}", vorn_save_path.display()),
-                    Err(e) => tracing::warn!("Save failed: {e}"),
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("Save now").clicked() {
+                    match vor_format::save::save_world(vorn_save_path, world) {
+                        Ok(()) => tracing::info!("Saved: {}", vorn_save_path.display()),
+                        Err(e) => tracing::warn!("Save failed: {e}"),
+                    }
+                }
+                if ui.button("Save As…").clicked() {
+                    let default_name = vorn_save_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("world.vorn");
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Save Voronia World")
+                        .add_filter("Voronia World", &["vorn"])
+                        .set_file_name(default_name)
+                        .save_file()
+                    {
+                        match vor_format::save::save_world(&path, world) {
+                            Ok(()) => {
+                                tracing::info!("Saved: {}", path.display());
+                                saved_as = Some(path);
+                            }
+                            Err(e) => tracing::warn!("Save As failed: {e}"),
+                        }
+                    }
+                }
+            });
+        });
+    saved_as
+}
+
+/// Load modal — opens native OS file picker for `.map` (Azgaar FMG) and `.vorn` (Voronia).
+pub fn load_modal(ctx: &egui::Context, show: &mut bool) -> Option<PathBuf> {
+    let mut picked = None;
+    let mut close = false;
+    egui::Window::new("Load Map")
+        .open(show)
+        .default_size([300.0, 140.0])
+        .show(ctx, |ui| {
+            ui.label("Supported formats: Azgaar .map, Voronia .vorn");
+            ui.add_space(8.0);
+            if ui.button("Open File…").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Open Map")
+                    .add_filter("Maps (.map, .vorn)", &["map", "vorn"])
+                    .add_filter("Azgaar FMG (.map)", &["map"])
+                    .add_filter("Voronia (.vorn)", &["vorn"])
+                    .pick_file()
+                {
+                    picked = Some(path);
+                    close = true;
                 }
             }
         });
-}
-
-/// Load modal — placeholder until OS file dialog is wired.
-pub fn load_modal(ctx: &egui::Context, show: &mut bool) {
-    egui::Window::new("Load")
-        .open(show)
-        .default_size([280.0, 120.0])
-        .show(ctx, |ui| {
-            ui.label("Formats: .map, .vorn");
-            ui.label("File loading via OS dialog coming soon.");
-        });
+    if close {
+        *show = false;
+    }
+    picked
 }
 
 /// Editable fields of the "New Map" dialog.

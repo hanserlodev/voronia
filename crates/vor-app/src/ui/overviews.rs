@@ -65,6 +65,10 @@ pub struct OverviewsState {
     pub show_namesbases: bool,
     pub show_charts: bool,
     pub show_minimap: bool,
+    pub show_elevation_profile: bool,
+    pub show_temperature_graph: bool,
+    pub show_world_config: bool,
+    pub show_transform: bool,
 
     pub states_filter: String,
     pub provinces_filter: String,
@@ -96,6 +100,11 @@ pub struct OverviewsState {
     pub prices_filter: String,
     pub selected_chain_good_id: u16,
     pub selected_trade: Option<vor_render::trade_animation::TradeBatchInfo>,
+    pub world_climate_draft: Option<vor_sim::climate::ClimateOptions>,
+    pub transform_scale: f32,
+    pub transform_dx: f32,
+    pub transform_dy: f32,
+    pub transform_angle: f32,
 
     pub states_sort: SortState,
     pub provinces_sort: SortState,

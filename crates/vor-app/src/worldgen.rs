@@ -435,6 +435,9 @@ pub fn validate_world(world: &World) -> Result<()> {
         "no land feature with a renderable perimeter"
     );
     for burg in world.burgs.iter().skip(1) {
+        if burg.removed {
+            continue;
+        }
         let cell = burg.cell as usize;
         anyhow::ensure!(
             world.pack.cells.height.get(cell).copied().unwrap_or(0) >= 20,
@@ -665,6 +668,135 @@ pub fn rebuild_from_grid_heights(world: &mut World, regenerate_all: bool) {
     }
 }
 
+/// Extracts current [`vor_sim::climate::ClimateOptions`] from a `World`'s
+/// `coords` and `settings.options` JSON (falling back to FMG defaults).
+pub fn climate_options_from_world(world: &World) -> vor_sim::climate::ClimateOptions {
+    let mut opts = vor_sim::climate::ClimateOptions::default();
+    if world.coordinates.lat_t > 0.0 {
+        opts.lat_t = world.coordinates.lat_t as f64;
+        opts.lat_n = world.coordinates.lat_n as f64;
+        opts.lat_s = world.coordinates.lat_s as f64;
+    }
+    if world.settings.height_exponent > 0 {
+        opts.height_exponent = world.settings.height_exponent as f64;
+    }
+    if let Some(obj) = world.settings.options.as_object() {
+        if let Some(v) = obj.get("temperatureEquator").and_then(|v| v.as_f64()) {
+            opts.temperature_equator = v;
+        }
+        if let Some(v) = obj.get("temperatureNorthPole").and_then(|v| v.as_f64()) {
+            opts.temperature_north_pole = v;
+        }
+        if let Some(v) = obj.get("temperatureSouthPole").and_then(|v| v.as_f64()) {
+            opts.temperature_south_pole = v;
+        }
+        if let Some(v) = obj.get("prec").and_then(|v| v.as_f64()) {
+            opts.precipitation = v;
+        }
+        if let Some(arr) = obj.get("winds").and_then(|v| v.as_array()) {
+            for (i, v) in arr.iter().take(6).enumerate() {
+                if let Some(deg) = v.as_f64() {
+                    opts.winds[i] = deg;
+                }
+            }
+        }
+    }
+    opts
+}
+
+/// Applies updated world climate & coordinate settings (FMG "Configure World"),
+/// recomputing grid temperatures, precipitation, and pack biomes in place.
+pub fn apply_world_climate(world: &mut World, climate: &vor_sim::climate::ClimateOptions) {
+    let lat_n = climate.lat_n.clamp(-89.0, 90.0);
+    let lat_s = climate.lat_s.clamp(-90.0, lat_n - 1.0);
+    let lat_t = (lat_n - lat_s).max(1.0);
+    let aspect = world.grid.width.max(1.0) as f64 / world.grid.height.max(1.0) as f64;
+    let lon_t = (lat_t * aspect).min(360.0);
+
+    world.coordinates.lat_n = lat_n as f32;
+    world.coordinates.lat_s = lat_s as f32;
+    world.coordinates.lat_t = lat_t as f32;
+    world.coordinates.lon_l = (-lon_t / 2.0) as f32;
+    world.coordinates.lon_r = (lon_t / 2.0) as f32;
+
+    let mut effective = climate.clone();
+    effective.lat_n = lat_n;
+    effective.lat_s = lat_s;
+    effective.lat_t = lat_t;
+
+    if let Some(obj) = world.settings.options.as_object_mut() {
+        obj.insert(
+            "temperatureEquator".into(),
+            serde_json::json!(effective.temperature_equator),
+        );
+        obj.insert(
+            "temperatureNorthPole".into(),
+            serde_json::json!(effective.temperature_north_pole),
+        );
+        obj.insert(
+            "temperatureSouthPole".into(),
+            serde_json::json!(effective.temperature_south_pole),
+        );
+        obj.insert("prec".into(), serde_json::json!(effective.precipitation));
+        obj.insert("winds".into(), serde_json::json!(effective.winds));
+    }
+
+    vor_sim::climate::calculate_temperatures(&mut world.grid, &effective);
+    vor_sim::climate::generate_precipitation(&mut world.grid, &effective, &world.header.seed);
+    vor_sim::biomes::define_biomes(&mut world.pack, &world.grid);
+}
+
+/// Resamples `world.grid.cells.height` with an affine transform (submap zoom,
+/// pan in % of map dimensions, rotation in degrees) and runs `reGraph`.
+pub fn transform_heightmap(
+    world: &mut World,
+    scale: f32,
+    dx_pct: f32,
+    dy_pct: f32,
+    angle_deg: f32,
+    regenerate_all: bool,
+) {
+    let n = world.grid.points.len();
+    if n == 0 || world.grid.cells.height.len() < n {
+        return;
+    }
+    let w = world.grid.width.max(1.0);
+    let h = world.grid.height.max(1.0);
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    let scale = scale.clamp(0.25, 8.0);
+    let rad = -angle_deg.to_radians();
+    let (sin_a, cos_a) = rad.sin_cos();
+    let shift_x = dx_pct / 100.0 * w;
+    let shift_y = dy_pct / 100.0 * h;
+
+    let cells_x = world.grid.cells_x.max(1) as usize;
+    let cells_y = world.grid.cells_y.max(1) as usize;
+    let old_h = world.grid.cells.height.clone();
+    let mut new_h = vec![0u8; n];
+
+    for (i, pt) in world.grid.points.iter().enumerate() {
+        let rx = (pt[0] - cx - shift_x) / scale;
+        let ry = (pt[1] - cy - shift_y) / scale;
+        let sx = rx * cos_a - ry * sin_a + cx;
+        let sy = rx * sin_a + ry * cos_a + cy;
+
+        if sx < 0.0 || sx >= w || sy < 0.0 || sy >= h {
+            new_h[i] = 0;
+            continue;
+        }
+        let gx = ((sx / w) * cells_x as f32).floor() as usize;
+        let gy = ((sy / h) * cells_y as f32).floor() as usize;
+        let gx = gx.min(cells_x.saturating_sub(1));
+        let gy = gy.min(cells_y.saturating_sub(1));
+        let src = gy * cells_x + gx;
+        new_h[i] = old_h.get(src).copied().unwrap_or(0);
+    }
+
+    world.grid.cells.height = new_h;
+    rebuild_from_grid_heights(world, regenerate_all);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,5 +870,22 @@ mod tests {
         validate_world(&world).expect("valid after Keep reGraph");
         let mesh = landmass_mesh(&world);
         assert!(!mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn climate_configurator_and_submap_transform_keep_world_valid() {
+        let request = small_request("climate-transform-test");
+        let mut world = generate_world(&request).expect("world");
+        let mut climate = climate_options_from_world(&world);
+        climate.temperature_equator = 32.0;
+        climate.precipitation = 140.0;
+        climate.lat_n = 70.0;
+        climate.lat_s = -40.0;
+        apply_world_climate(&mut world, &climate);
+        assert!((world.coordinates.lat_n - 70.0).abs() < 0.01);
+        validate_world(&world).expect("valid after apply_world_climate");
+
+        transform_heightmap(&mut world, 1.5, 5.0, -5.0, 15.0, false);
+        validate_world(&world).expect("valid after transform_heightmap");
     }
 }

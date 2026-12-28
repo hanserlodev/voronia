@@ -107,6 +107,10 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
         ui.toggle_value(&mut ctx.overviews.show_namesbases, "Names");
         ui.toggle_value(&mut ctx.overviews.show_charts, "Charts");
         ui.toggle_value(&mut ctx.overviews.show_minimap, "Minimap");
+        ui.toggle_value(&mut ctx.overviews.show_elevation_profile, "Elevation");
+        ui.toggle_value(&mut ctx.overviews.show_temperature_graph, "Temp Graph");
+        ui.toggle_value(&mut ctx.overviews.show_world_config, "World Config");
+        ui.toggle_value(&mut ctx.overviews.show_transform, "Transform");
     });
 
     ui.separator();

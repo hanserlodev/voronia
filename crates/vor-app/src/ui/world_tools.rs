@@ -35,6 +35,18 @@ pub fn show_world_tools_windows(
     if oc.state.show_minimap {
         show_minimap_window(ctx, oc);
     }
+    if oc.state.show_elevation_profile {
+        show_elevation_profile_window(ctx, oc, tool_state);
+    }
+    if oc.state.show_temperature_graph {
+        show_temperature_graph_window(ctx, oc);
+    }
+    if oc.state.show_world_config {
+        show_world_config_window(ctx, oc);
+    }
+    if oc.state.show_transform {
+        show_transform_window(ctx, oc);
+    }
 }
 
 fn show_heightmap_window(
@@ -852,4 +864,431 @@ fn show_minimap_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
             }
         });
     oc.state.show_minimap = open;
+}
+
+/// FMG Elevation Profile — samples heights along the active Ruler polyline
+/// (or a default horizontal transect) and draws a cross-section chart.
+fn show_elevation_profile_window(
+    ctx: &egui::Context,
+    oc: &mut OverviewsContext<'_>,
+    tool_state: &mut ToolState,
+) {
+    let mut open = oc.state.show_elevation_profile;
+    egui::Window::new("Elevation Profile")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([520.0, 300.0])
+        .show(ctx, |ui| {
+            let map_w = oc.world.grid.width.max(1.0);
+            let map_h = oc.world.grid.height.max(1.0);
+
+            ui.horizontal(|ui| {
+                if ui.button("Draw Profile Line (Ruler)").clicked() {
+                    tool_state.brush_mode = BrushMode::Ruler;
+                    tool_state.draft_points.clear();
+                }
+                if ui.button("Sample Equator").clicked() {
+                    tool_state.brush_mode = BrushMode::Ruler;
+                    tool_state.draft_points = vec![[0.0, map_h * 0.5], [map_w, map_h * 0.5]];
+                }
+                if ui.button("Sample Meridian").clicked() {
+                    tool_state.brush_mode = BrushMode::Ruler;
+                    tool_state.draft_points = vec![[map_w * 0.5, 0.0], [map_w * 0.5, map_h]];
+                }
+            });
+
+            let pts: Vec<[f32; 2]> = if tool_state.draft_points.len() >= 2 {
+                tool_state.draft_points.clone()
+            } else {
+                vec![[0.0, map_h * 0.5], [map_w, map_h * 0.5]]
+            };
+
+            // Compute cumulative segment lengths
+            let mut seg_lens = Vec::with_capacity(pts.len());
+            let mut total_px = 0.0_f32;
+            seg_lens.push(0.0);
+            for win in pts.windows(2) {
+                let dx = win[1][0] - win[0][0];
+                let dy = win[1][1] - win[0][1];
+                total_px += (dx * dx + dy * dy).sqrt();
+                seg_lens.push(total_px);
+            }
+
+            let samples = 120usize;
+            let mut sampled_h = Vec::with_capacity(samples);
+            let mut sampled_m = Vec::with_capacity(samples);
+            let mut sampled_biome = Vec::with_capacity(samples);
+
+            let cells_x = oc.world.grid.cells_x.max(1) as usize;
+            let cells_y = oc.world.grid.cells_y.max(1) as usize;
+
+            for s in 0..samples {
+                let d = if samples > 1 {
+                    total_px * s as f32 / (samples - 1) as f32
+                } else {
+                    0.0
+                };
+                // Interpolate position along polyline
+                let mut pos = pts[0];
+                for i in 0..pts.len().saturating_sub(1) {
+                    if d >= seg_lens[i] && d <= seg_lens[i + 1] {
+                        let span = (seg_lens[i + 1] - seg_lens[i]).max(1e-5);
+                        let t = ((d - seg_lens[i]) / span).clamp(0.0, 1.0);
+                        pos = [
+                            pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+                            pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+                        ];
+                        break;
+                    }
+                }
+                let gx = ((pos[0] / map_w) * cells_x as f32)
+                    .floor()
+                    .clamp(0.0, (cells_x - 1) as f32) as usize;
+                let gy = ((pos[1] / map_h) * cells_y as f32)
+                    .floor()
+                    .clamp(0.0, (cells_y - 1) as f32) as usize;
+                let gid = gy * cells_x + gx;
+                let h = oc.world.grid.cells.height.get(gid).copied().unwrap_or(0);
+                let elev = oc.world.settings.height_m(h);
+                // Find nearest pack biome if available via grid_id
+                let bname = oc
+                    .world
+                    .pack
+                    .cells
+                    .grid_id
+                    .iter()
+                    .position(|&g| g as usize == gid)
+                    .and_then(|pi| oc.world.pack.cells.biome.get(pi).copied())
+                    .and_then(|bid| oc.world.biomes.iter().find(|b| b.id == bid))
+                    .map(|b| b.name.as_str())
+                    .unwrap_or(if h < 20 { "Ocean" } else { "Land" });
+                sampled_h.push(h);
+                sampled_m.push(elev);
+                sampled_biome.push(bname.to_string());
+            }
+
+            let dist_scale = if oc.world.settings.distance_scale > 0.0 {
+                oc.world.settings.distance_scale
+            } else {
+                3.0
+            };
+            let total_km = total_px * dist_scale;
+            let min_m = sampled_m.iter().copied().fold(f32::INFINITY, f32::min);
+            let max_m = sampled_m.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let unit = if oc.world.settings.height_unit.is_empty() {
+                "m"
+            } else {
+                &oc.world.settings.height_unit
+            };
+            ui.small(format!(
+                "Distance: {:.0} km · Min: {:.0} {unit} · Max: {:.0} {unit}",
+                total_km, min_m, max_m
+            ));
+
+            let avail = ui.available_size();
+            let chart_h = avail.y.max(160.0);
+            let (resp, painter) = ui.allocate_painter(
+                egui::vec2(avail.x.max(240.0), chart_h),
+                egui::Sense::hover(),
+            );
+            let rect = resp.rect;
+            painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(24, 30, 38));
+
+            let y_for_h =
+                |h: f32| -> f32 { rect.max.y - (h.clamp(0.0, 100.0) / 100.0) * rect.height() };
+            let sea_y = y_for_h(20.0);
+
+            // Ocean fill below sea level
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(rect.min.x, sea_y), rect.max),
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(45, 95, 160, 90),
+            );
+
+            // Draw vertical columns for profile silhouette
+            let col_w = (rect.width() / samples as f32).max(1.0);
+            for (i, &h) in sampled_h.iter().enumerate() {
+                let x = rect.min.x + i as f32 * col_w;
+                let y = y_for_h(h as f32);
+                let col = if h < 20 {
+                    egui::Color32::from_rgb(58, 108, 168)
+                } else if h < 50 {
+                    egui::Color32::from_rgb(86, 152, 86)
+                } else if h < 75 {
+                    egui::Color32::from_rgb(168, 138, 88)
+                } else {
+                    egui::Color32::from_rgb(220, 224, 230)
+                };
+                painter.rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(x, y),
+                        egui::pos2(x + col_w + 0.5, rect.max.y),
+                    ),
+                    0.0,
+                    col,
+                );
+            }
+
+            // Sea-level reference line
+            painter.line_segment(
+                [egui::pos2(rect.min.x, sea_y), egui::pos2(rect.max.x, sea_y)],
+                egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(130, 190, 255)),
+            );
+
+            // Hover inspection crosshair
+            if let Some(hover) = resp.hover_pos() {
+                let t = ((hover.x - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 1.0);
+                let idx = ((t * (samples - 1) as f32).round() as usize).min(samples - 1);
+                painter.line_segment(
+                    [
+                        egui::pos2(hover.x, rect.min.y),
+                        egui::pos2(hover.x, rect.max.y),
+                    ],
+                    egui::Stroke::new(1.0_f32, egui::Color32::YELLOW),
+                );
+                let km = t * total_km;
+                let h = sampled_h[idx];
+                let m = sampled_m[idx];
+                let b = &sampled_biome[idx];
+                resp.on_hover_text(format!("{km:.0} km · h={h} ({m:.0} {unit}) · {b}"));
+            }
+        });
+    oc.state.show_elevation_profile = open;
+}
+
+/// FMG Temperature Graph — plots min / mean / max temperature (°C) across
+/// latitude bands from North to South.
+fn show_temperature_graph_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_temperature_graph;
+    egui::Window::new("Temperature Graph")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([480.0, 290.0])
+        .show(ctx, |ui| {
+            let temps = &oc.world.grid.cells.temperature;
+            let pts = &oc.world.grid.points;
+            let n = temps.len().min(pts.len());
+            if n == 0 {
+                ui.label("No grid temperature data.");
+                return;
+            }
+
+            let map_h = oc.world.grid.height.max(1.0);
+            let bins = 40usize;
+            let mut sum = vec![0.0_f32; bins];
+            let mut cnt = vec![0u32; bins];
+            let mut lo = vec![f32::INFINITY; bins];
+            let mut hi = vec![f32::NEG_INFINITY; bins];
+            let mut g_min = f32::INFINITY;
+            let mut g_max = f32::NEG_INFINITY;
+            let mut g_sum = 0.0_f64;
+
+            for i in 0..n {
+                let t = temps[i] as f32;
+                let bin = ((pts[i][1] / map_h) * bins as f32)
+                    .floor()
+                    .clamp(0.0, (bins - 1) as f32) as usize;
+                sum[bin] += t;
+                cnt[bin] += 1;
+                lo[bin] = lo[bin].min(t);
+                hi[bin] = hi[bin].max(t);
+                g_min = g_min.min(t);
+                g_max = g_max.max(t);
+                g_sum += t as f64;
+            }
+            let g_avg = g_sum / n as f64;
+
+            ui.small(format!(
+                "Latitudes: {:.0}°N → {:.0}°S · Min: {:.0}°C · Mean: {:.1}°C · Max: {:.0}°C",
+                oc.world.coordinates.lat_n, oc.world.coordinates.lat_s, g_min, g_avg, g_max
+            ));
+
+            let avail = ui.available_size();
+            let (resp, painter) = ui.allocate_painter(
+                egui::vec2(avail.x.max(240.0), avail.y.max(170.0)),
+                egui::Sense::hover(),
+            );
+            let rect = resp.rect;
+            painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(22, 26, 34));
+
+            let t_min = (g_min - 5.0).min(-30.0);
+            let t_max = (g_max + 5.0).max(35.0);
+            let y_for_t = |t: f32| -> f32 {
+                let f = ((t - t_min) / (t_max - t_min).max(1.0)).clamp(0.0, 1.0);
+                rect.max.y - f * rect.height()
+            };
+
+            // 0°C freezing line
+            let zero_y = y_for_t(0.0);
+            painter.line_segment(
+                [
+                    egui::pos2(rect.min.x, zero_y),
+                    egui::pos2(rect.max.x, zero_y),
+                ],
+                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(120, 180, 240)),
+            );
+
+            // Min-Max vertical band + Mean curve
+            let mut mean_pts = Vec::with_capacity(bins);
+            for b in 0..bins {
+                if cnt[b] == 0 {
+                    continue;
+                }
+                let x = rect.min.x + (b as f32 + 0.5) / bins as f32 * rect.width();
+                let y_lo = y_for_t(lo[b]);
+                let y_hi = y_for_t(hi[b]);
+                let mean = sum[b] / cnt[b] as f32;
+                let y_mean = y_for_t(mean);
+                painter.line_segment(
+                    [egui::pos2(x, y_hi), egui::pos2(x, y_lo)],
+                    egui::Stroke::new(
+                        (rect.width() / bins as f32).max(2.0),
+                        egui::Color32::from_rgba_unmultiplied(235, 130, 60, 70),
+                    ),
+                );
+                mean_pts.push(egui::pos2(x, y_mean));
+            }
+            if mean_pts.len() >= 2 {
+                painter.add(egui::Shape::line(
+                    mean_pts,
+                    egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(255, 175, 70)),
+                ));
+            }
+
+            if let Some(hover) = resp.hover_pos() {
+                let f = ((hover.x - rect.min.x) / rect.width().max(1.0)).clamp(0.0, 1.0);
+                let b = ((f * (bins - 1) as f32).round() as usize).min(bins - 1);
+                if cnt[b] > 0 {
+                    let lat = oc.world.coordinates.lat_n
+                        - f * (oc.world.coordinates.lat_n - oc.world.coordinates.lat_s);
+                    let mean = sum[b] / cnt[b] as f32;
+                    resp.on_hover_text(format!(
+                        "Lat {lat:.1}° · Mean {mean:.1}°C (Min {:.0}°C / Max {:.0}°C)",
+                        lo[b], hi[b]
+                    ));
+                }
+            }
+        });
+    oc.state.show_temperature_graph = open;
+}
+
+/// FMG World Configurator — edit latitude span, equator/pole temperatures,
+/// precipitation multiplier, and the 6 prevailing wind bands, then recompute
+/// climate and biomes live.
+fn show_world_config_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_world_config;
+    if oc.state.world_climate_draft.is_none() {
+        oc.state.world_climate_draft = Some(crate::worldgen::climate_options_from_world(oc.world));
+    }
+    egui::Window::new("World Configurator")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([380.0, 400.0])
+        .show(ctx, |ui| {
+            let Some(draft) = oc.state.world_climate_draft.as_mut() else {
+                return;
+            };
+            ui.heading("Map Latitude");
+            ui.add(egui::Slider::new(&mut draft.lat_n, -80.0..=90.0).text("North Lat (°)"));
+            ui.add(egui::Slider::new(&mut draft.lat_s, -90.0..=80.0).text("South Lat (°)"));
+            if draft.lat_s >= draft.lat_n {
+                draft.lat_s = (draft.lat_n - 5.0).max(-90.0);
+            }
+            draft.lat_t = (draft.lat_n - draft.lat_s).max(1.0);
+
+            ui.separator();
+            ui.heading("Temperature & Precipitation");
+            ui.add(
+                egui::Slider::new(&mut draft.temperature_equator, -10.0..=50.0)
+                    .text("Equator (°C)"),
+            );
+            ui.add(
+                egui::Slider::new(&mut draft.temperature_north_pole, -60.0..=20.0)
+                    .text("North Pole (°C)"),
+            );
+            ui.add(
+                egui::Slider::new(&mut draft.temperature_south_pole, -60.0..=20.0)
+                    .text("South Pole (°C)"),
+            );
+            ui.add(
+                egui::Slider::new(&mut draft.precipitation, 10.0..=300.0).text("Precipitation (%)"),
+            );
+
+            ui.separator();
+            ui.heading("Prevailing Winds (6 latitude bands, °)");
+            let band_labels = [
+                "90°–60°N (Polar E)",
+                "60°–30°N (Westerlies)",
+                "30°–0°N (NE Trades)",
+                "0°–30°S (SE Trades)",
+                "30°–60°S (Westerlies)",
+                "60°–90°S (Polar E)",
+            ];
+            for (i, label) in band_labels.iter().enumerate() {
+                ui.add(egui::Slider::new(&mut draft.winds[i], 0.0..=360.0).text(*label));
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Apply Climate & Biomes").clicked() {
+                    let cfg = draft.clone();
+                    crate::worldgen::apply_world_climate(oc.world, &cfg);
+                    *oc.dirty = true;
+                }
+                if ui.button("Reset Defaults").clicked() {
+                    *draft = vor_sim::climate::ClimateOptions::default();
+                }
+            });
+        });
+    oc.state.show_world_config = open;
+}
+
+/// FMG Submap / Transform — zoom, pan, or rotate the heightmap and rebuild
+/// via `reGraph` (Keep Countries or Regenerate All).
+fn show_transform_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_transform;
+    if oc.state.transform_scale <= 0.0 {
+        oc.state.transform_scale = 1.0;
+    }
+    egui::Window::new("Submap / Transform")
+        .open(&mut open)
+        .resizable(false)
+        .default_size([340.0, 240.0])
+        .show(ctx, |ui| {
+            ui.label("Resample heightmap (zoom into submap, shift, or rotate) and rebuild:");
+            ui.add_space(6.0);
+            ui.add(
+                egui::Slider::new(&mut oc.state.transform_scale, 0.5..=4.0).text("Scale / Zoom"),
+            );
+            ui.add(egui::Slider::new(&mut oc.state.transform_dx, -50.0..=50.0).text("Shift X (%)"));
+            ui.add(egui::Slider::new(&mut oc.state.transform_dy, -50.0..=50.0).text("Shift Y (%)"));
+            ui.add(
+                egui::Slider::new(&mut oc.state.transform_angle, -180.0..=180.0).text("Rotate (°)"),
+            );
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut oc.state.hm_regenerate_all, false, "Keep Countries");
+                ui.selectable_value(&mut oc.state.hm_regenerate_all, true, "Regenerate All");
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Apply Transform").clicked() {
+                    crate::worldgen::transform_heightmap(
+                        oc.world,
+                        oc.state.transform_scale,
+                        oc.state.transform_dx,
+                        oc.state.transform_dy,
+                        oc.state.transform_angle,
+                        oc.state.hm_regenerate_all,
+                    );
+                    *oc.dirty = true;
+                }
+                if ui.button("Reset").clicked() {
+                    oc.state.transform_scale = 1.0;
+                    oc.state.transform_dx = 0.0;
+                    oc.state.transform_dy = 0.0;
+                    oc.state.transform_angle = 0.0;
+                }
+            });
+        });
+    oc.state.show_transform = open;
 }
