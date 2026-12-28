@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use vor_core::entities::state::GovernmentForm;
+use vor_core::feature::{FeatureType, LakeGroup};
 use vor_core::World;
 use vor_edit::{EditBuffer, SelectedEntity};
 use vor_render::Camera;
@@ -47,6 +48,9 @@ pub struct OverviewsState {
     pub show_religions: bool,
     pub show_burgs: bool,
     pub show_diplomacy: bool,
+    pub show_rivers: bool,
+    pub show_biomes: bool,
+    pub show_lakes: bool,
 
     pub states_filter: String,
     pub provinces_filter: String,
@@ -55,12 +59,15 @@ pub struct OverviewsState {
     pub religions_filter: String,
     pub burgs_filter: String,
     pub burgs_state_filter: u16,
+    pub rivers_filter: String,
 
     pub states_sort: SortState,
     pub provinces_sort: SortState,
     pub cultures_sort: SortState,
     pub religions_sort: SortState,
     pub burgs_sort: SortState,
+    pub rivers_sort: SortState,
+    pub biome_color_edits: HashMap<u8, String>,
 }
 
 pub struct OverviewsContext<'a> {
@@ -90,6 +97,15 @@ pub fn show_all(ctx: &egui::Context, mut oc: OverviewsContext<'_>) {
     }
     if oc.state.show_diplomacy {
         show_diplomacy_window(ctx, &mut oc);
+    }
+    if oc.state.show_rivers {
+        show_rivers_window(ctx, &mut oc);
+    }
+    if oc.state.show_biomes {
+        show_biomes_window(ctx, &mut oc);
+    }
+    if oc.state.show_lakes {
+        show_lakes_window(ctx, &mut oc);
     }
 }
 
@@ -1152,4 +1168,388 @@ fn show_diplomacy_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
             });
         });
     oc.state.show_diplomacy = open;
+}
+
+fn show_rivers_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_rivers;
+    egui::Window::new("Rivers Overview")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([740.0, 400.0])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Filter:");
+                ui.text_edit_singleline(&mut oc.state.rivers_filter);
+                if ui.small_button("Clear").clicked() {
+                    oc.state.rivers_filter.clear();
+                }
+            });
+            ui.separator();
+
+            let filter = oc.state.rivers_filter.to_lowercase();
+            let dist = oc.world.settings.distance_scale;
+
+            struct Row {
+                id: u16,
+                name: String,
+                type_name: String,
+                discharge: f32,
+                length_km: f32,
+                width_km: f32,
+                width_factor: f32,
+                basin_id: u16,
+                pos: [f32; 2],
+            }
+
+            let mut rows: Vec<Row> = oc
+                .world
+                .rivers
+                .iter()
+                .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
+                .map(|r| {
+                    let mid_cell = r
+                        .cell_path
+                        .get(r.cell_path.len() / 2)
+                        .copied()
+                        .unwrap_or(r.mouth_cell);
+                    let pos = oc
+                        .world
+                        .pack
+                        .points
+                        .get(mid_cell as usize)
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
+                    Row {
+                        id: r.id,
+                        name: if r.name.is_empty() {
+                            format!("River #{}", r.id)
+                        } else {
+                            r.name.clone()
+                        },
+                        type_name: r.type_name.clone(),
+                        discharge: r.discharge_m3s,
+                        length_km: r.length_km * dist,
+                        width_km: r.width_km,
+                        width_factor: if r.width_factor > 0.0 {
+                            r.width_factor
+                        } else {
+                            1.0
+                        },
+                        basin_id: r.basin_id,
+                        pos,
+                    }
+                })
+                .collect();
+
+            let asc = oc.state.rivers_sort.asc;
+            rows.sort_by(|a, b| {
+                let ord = match oc.state.rivers_sort.col {
+                    0 => a.name.cmp(&b.name),
+                    1 => a.type_name.cmp(&b.type_name),
+                    2 => a.discharge.total_cmp(&b.discharge),
+                    3 => a.length_km.total_cmp(&b.length_km),
+                    4 => a.width_km.total_cmp(&b.width_km),
+                    5 => a.basin_id.cmp(&b.basin_id),
+                    _ => a.id.cmp(&b.id),
+                };
+                if asc {
+                    ord
+                } else {
+                    ord.reverse()
+                }
+            });
+
+            let total = rows.len();
+            let avg_len = if total > 0 {
+                rows.iter().map(|r| r.length_km).sum::<f32>() / total as f32
+            } else {
+                0.0
+            };
+            let mut to_remove: Option<u16> = None;
+            let mut to_wf: Option<(u16, f32)> = None;
+
+            egui::ScrollArea::both().max_height(310.0).show(ui, |ui| {
+                egui::Grid::new("rivers_overview_grid")
+                    .striped(true)
+                    .spacing([10.0, 4.0])
+                    .show(ui, |ui| {
+                        oc.state.rivers_sort.header(ui, 0, "River");
+                        oc.state.rivers_sort.header(ui, 1, "Type");
+                        oc.state.rivers_sort.header(ui, 2, "Discharge m³/s");
+                        oc.state.rivers_sort.header(ui, 3, "Length km");
+                        oc.state.rivers_sort.header(ui, 4, "Width km");
+                        ui.label("Factor");
+                        oc.state.rivers_sort.header(ui, 5, "Basin");
+                        ui.label("Actions");
+                        ui.end_row();
+
+                        for r in &rows {
+                            if ui.link(&r.name).clicked() {
+                                focus_point(oc.camera, r.pos);
+                                oc.edit_buffer.selected_entity_id =
+                                    Some(SelectedEntity::River(r.id));
+                                oc.edit_buffer.load_entity(oc.world);
+                                *oc.active_tab = TabId::Info;
+                            }
+                            ui.label(&r.type_name);
+                            ui.label(format!("{:.0}", r.discharge));
+                            ui.label(format!("{:.0}", r.length_km));
+                            ui.label(format!("{:.2}", r.width_km));
+                            let mut wf = r.width_factor;
+                            if ui
+                                .add(egui::DragValue::new(&mut wf).range(0.1..=5.0).speed(0.05))
+                                .changed()
+                            {
+                                to_wf = Some((r.id, wf));
+                            }
+                            ui.label(format!("#{}", r.basin_id));
+                            ui.horizontal(|ui| {
+                                if ui.small_button("⌖").clicked() {
+                                    focus_point(oc.camera, r.pos);
+                                }
+                                if ui.small_button("✕").clicked() {
+                                    to_remove = Some(r.id);
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+            });
+
+            if let Some((id, wf)) = to_wf {
+                _ = vor_edit::set_river_width_factor(oc.world, id, wf);
+                *oc.dirty = true;
+            }
+            if let Some(id) = to_remove {
+                _ = vor_edit::remove_river(oc.world, id);
+                *oc.dirty = true;
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(format!("Rivers: {total}"));
+                ui.separator();
+                ui.label(format!("Avg length: {avg_len:.0} km"));
+            });
+        });
+    oc.state.show_rivers = open;
+}
+
+fn show_biomes_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_biomes;
+    egui::Window::new("Biomes Editor")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([720.0, 420.0])
+        .show(ctx, |ui| {
+            let pop_rate = oc.world.settings.population_rate;
+            let dist2 = oc.world.settings.distance_scale * oc.world.settings.distance_scale;
+
+            let mut cells_by_b: HashMap<u8, u32> = HashMap::new();
+            let mut area_by_b: HashMap<u8, u32> = HashMap::new();
+            let mut pop_by_b: HashMap<u8, f32> = HashMap::new();
+            let n = oc.world.pack.cells.biome.len();
+            for i in 0..n {
+                let bid = oc.world.pack.cells.biome[i];
+                *cells_by_b.entry(bid).or_insert(0) += 1;
+                let a = oc.world.pack.cells.area_px.get(i).copied().unwrap_or(0) as u32;
+                *area_by_b.entry(bid).or_insert(0) += a;
+                let p = oc
+                    .world
+                    .pack
+                    .cells
+                    .population
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0.0);
+                *pop_by_b.entry(bid).or_insert(0.0) += p * pop_rate;
+            }
+
+            let biomes_snap = oc.world.biomes.clone();
+            let mut color_apply: Option<(u8, String)> = None;
+            let mut hab_apply: Option<(u8, f32)> = None;
+            let mut cost_apply: Option<(u8, f32)> = None;
+
+            egui::ScrollArea::both().max_height(350.0).show(ui, |ui| {
+                egui::Grid::new("biomes_editor_grid")
+                    .striped(true)
+                    .spacing([10.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label("");
+                        ui.strong("Biome");
+                        ui.strong("Color");
+                        ui.strong("Habitability");
+                        ui.strong("Move Cost");
+                        ui.strong("Cells");
+                        ui.strong("Area km²");
+                        ui.strong("Population");
+                        ui.end_row();
+
+                        for b in &biomes_snap {
+                            color_swatch(ui, &b.color);
+                            ui.label(&b.name);
+                            let hex_buf = oc
+                                .state
+                                .biome_color_edits
+                                .entry(b.id)
+                                .or_insert_with(|| b.color.clone());
+                            ui.horizontal(|ui| {
+                                ui.add(egui::TextEdit::singleline(hex_buf).desired_width(64.0));
+                                if ui.small_button("✓").clicked() {
+                                    color_apply = Some((b.id, hex_buf.clone()));
+                                }
+                            });
+                            let mut hab = b.habitability;
+                            if ui
+                                .add(egui::DragValue::new(&mut hab).range(0.0..=200.0).speed(1.0))
+                                .changed()
+                            {
+                                hab_apply = Some((b.id, hab));
+                            }
+                            let mut cost = b.move_cost;
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut cost)
+                                        .range(0.0..=5000.0)
+                                        .speed(5.0),
+                                )
+                                .changed()
+                            {
+                                cost_apply = Some((b.id, cost));
+                            }
+                            let cells = cells_by_b.get(&b.id).copied().unwrap_or(0);
+                            let area = area_by_b.get(&b.id).copied().unwrap_or(0) as f32 * dist2;
+                            let pop = pop_by_b.get(&b.id).copied().unwrap_or(0.0);
+                            ui.label(cells.to_string());
+                            ui.label(format!("{area:.0}"));
+                            ui.label(fmt_pop(pop));
+                            ui.end_row();
+                        }
+                    });
+            });
+
+            if let Some((id, hex)) = color_apply {
+                if vor_edit::set_biome_color(oc.world, id, &hex).is_ok() {
+                    *oc.dirty = true;
+                }
+            }
+            if let Some((id, hab)) = hab_apply {
+                _ = vor_edit::set_biome_habitability(oc.world, id, hab);
+                *oc.dirty = true;
+            }
+            if let Some((id, cost)) = cost_apply {
+                _ = vor_edit::set_biome_move_cost(oc.world, id, cost);
+                *oc.dirty = true;
+            }
+        });
+    oc.state.show_biomes = open;
+}
+
+fn show_lakes_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_lakes;
+    egui::Window::new("Lakes Editor")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([660.0, 380.0])
+        .show(ctx, |ui| {
+            struct LakeRow {
+                id: u32,
+                name: String,
+                group: LakeGroup,
+                cells: u32,
+                elev: f32,
+                closed: bool,
+                pos: [f32; 2],
+            }
+            let lakes: Vec<LakeRow> = oc
+                .world
+                .pack
+                .features
+                .iter()
+                .filter(|f| f.kind == FeatureType::Lake && f.id > 0)
+                .map(|f| {
+                    let pos = oc
+                        .world
+                        .pack
+                        .points
+                        .get(f.first_cell as usize)
+                        .copied()
+                        .unwrap_or([0.0, 0.0]);
+                    LakeRow {
+                        id: f.id,
+                        name: f.name.clone().unwrap_or_else(|| format!("Lake #{}", f.id)),
+                        group: f.lake_group.unwrap_or(LakeGroup::Freshwater),
+                        cells: f.cell_count,
+                        elev: f.lake_height,
+                        closed: f.closed,
+                        pos,
+                    }
+                })
+                .collect();
+
+            if lakes.is_empty() {
+                ui.label("No lakes on this map.");
+                return;
+            }
+
+            let mut group_apply: Option<(u32, LakeGroup)> = None;
+
+            egui::ScrollArea::both().max_height(310.0).show(ui, |ui| {
+                egui::Grid::new("lakes_editor_grid")
+                    .striped(true)
+                    .spacing([10.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.strong("Lake");
+                        ui.strong("Group");
+                        ui.strong("Cells");
+                        ui.strong("Elevation");
+                        ui.strong("Drainage");
+                        ui.strong("Focus");
+                        ui.end_row();
+
+                        for l in &lakes {
+                            if ui.link(&l.name).clicked() {
+                                focus_point(oc.camera, l.pos);
+                            }
+                            let mut g = l.group;
+                            egui::ComboBox::from_id_salt(("lake_grp", l.id))
+                                .width(100.0)
+                                .selected_text(format!("{g:?}"))
+                                .show_ui(ui, |ui| {
+                                    for opt in [
+                                        LakeGroup::Freshwater,
+                                        LakeGroup::Salt,
+                                        LakeGroup::Sinkhole,
+                                        LakeGroup::Frozen,
+                                        LakeGroup::Lava,
+                                        LakeGroup::Dry,
+                                    ] {
+                                        if ui
+                                            .selectable_value(&mut g, opt, format!("{opt:?}"))
+                                            .changed()
+                                        {
+                                            group_apply = Some((l.id, g));
+                                        }
+                                    }
+                                });
+                            ui.label(l.cells.to_string());
+                            ui.label(format!("{:.0}", l.elev));
+                            ui.label(if l.closed { "Endorheic" } else { "Draining" });
+                            if ui.small_button("⌖").clicked() {
+                                focus_point(oc.camera, l.pos);
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+
+            if let Some((id, grp)) = group_apply {
+                _ = vor_edit::set_lake_group(oc.world, id, grp);
+                *oc.dirty = true;
+            }
+
+            ui.separator();
+            ui.label(format!("Lakes: {}", lakes.len()));
+        });
+    oc.state.show_lakes = open;
 }

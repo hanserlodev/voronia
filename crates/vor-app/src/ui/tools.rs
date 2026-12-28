@@ -60,6 +60,9 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
         ui.toggle_value(&mut ctx.overviews.show_religions, "Religions");
         ui.toggle_value(&mut ctx.overviews.show_burgs, "Burgs");
         ui.toggle_value(&mut ctx.overviews.show_diplomacy, "Diplomacy");
+        ui.toggle_value(&mut ctx.overviews.show_rivers, "Rivers");
+        ui.toggle_value(&mut ctx.overviews.show_biomes, "Biomes");
+        ui.toggle_value(&mut ctx.overviews.show_lakes, "Lakes");
     });
 
     ui.separator();

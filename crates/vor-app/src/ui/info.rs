@@ -1,3 +1,4 @@
+use vor_core::entities::culture::CultureType;
 use vor_core::entities::state::GovernmentForm;
 use vor_core::World;
 use vor_edit::{EditBuffer, SelectedEntity};
@@ -404,8 +405,91 @@ fn show_entity_editor(
             }
             ui.separator();
             rename_field(ui, "Name:", &mut edit_buffer.rename_buffer);
+            let mut pop = burg.population;
             ui.horizontal(|ui| {
-                if ui.button("Apply").clicked() {
+                ui.label("Population (pts):");
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut pop)
+                            .range(0.0..=5000.0)
+                            .speed(0.1),
+                    )
+                    .changed()
+                {
+                    _ = vor_edit::set_burg_population(world, id, pop);
+                    *dirty = true;
+                }
+            });
+            let mut grp = burg.group.clone();
+            ui.horizontal(|ui| {
+                ui.label("Group:");
+                egui::ComboBox::from_id_salt("burg_group_combo")
+                    .selected_text(&grp)
+                    .show_ui(ui, |ui| {
+                        for g in [
+                            "capital",
+                            "city",
+                            "town",
+                            "fort",
+                            "monastery",
+                            "caravanserai",
+                            "trading_post",
+                            "village",
+                            "hamlet",
+                        ] {
+                            if ui.selectable_value(&mut grp, g.to_string(), g).changed() {
+                                _ = vor_edit::set_burg_group(world, id, &grp);
+                                *dirty = true;
+                            }
+                        }
+                    });
+            });
+            let mut kind = burg.kind;
+            ui.horizontal(|ui| {
+                ui.label("Type:");
+                egui::ComboBox::from_id_salt("burg_kind_combo")
+                    .selected_text(format!("{kind:?}"))
+                    .show_ui(ui, |ui| {
+                        for k in [
+                            CultureType::Generic,
+                            CultureType::Naval,
+                            CultureType::Lake,
+                            CultureType::Highland,
+                            CultureType::River,
+                            CultureType::Nomadic,
+                            CultureType::Hunting,
+                        ] {
+                            if ui
+                                .selectable_value(&mut kind, k, format!("{k:?}"))
+                                .changed()
+                            {
+                                _ = vor_edit::set_burg_kind(world, id, kind);
+                                *dirty = true;
+                            }
+                        }
+                    });
+            });
+            let mut citadel = burg.has_citadel;
+            let mut plaza = burg.has_plaza;
+            let mut walls = burg.has_walls;
+            let mut shanty = burg.has_shanty;
+            let mut temple = burg.has_temple;
+            ui.horizontal_wrapped(|ui| {
+                let mut changed = false;
+                changed |= ui.checkbox(&mut citadel, "Citadel").changed();
+                changed |= ui.checkbox(&mut plaza, "Plaza").changed();
+                changed |= ui.checkbox(&mut walls, "Walls").changed();
+                changed |= ui.checkbox(&mut shanty, "Shanty").changed();
+                changed |= ui.checkbox(&mut temple, "Temple").changed();
+                if changed {
+                    _ = vor_edit::set_burg_features(
+                        world, id, citadel, plaza, walls, shanty, temple,
+                    );
+                    *dirty = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Apply name").clicked() {
                     _ = vor_edit::rename_burg(world, id, &edit_buffer.rename_buffer);
                     *dirty = true;
                 }
@@ -492,6 +576,11 @@ fn show_entity_editor(
                         id,
                         edit_buffer.width_factor_buffer,
                     );
+                    *dirty = true;
+                }
+                if ui.button("Delete").clicked() {
+                    _ = vor_edit::remove_river(world, id);
+                    edit_buffer.clear_selection();
                     *dirty = true;
                 }
             });

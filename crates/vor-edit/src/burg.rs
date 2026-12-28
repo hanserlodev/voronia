@@ -71,3 +71,42 @@ pub fn toggle_burg_capital(
     }
     Ok(())
 }
+
+pub fn set_burg_group(world: &mut World, burg_id: u16, group: &str) -> Result<(), EditError> {
+    let g = group.trim();
+    if g.is_empty() {
+        return Err(EditError::EmptyName {
+            what: "burg group",
+            id: burg_id,
+        });
+    }
+    find_burg_mut(world, burg_id)?.group = g.to_string();
+    Ok(())
+}
+
+pub fn set_burg_kind(
+    world: &mut World,
+    burg_id: u16,
+    kind: vor_core::entities::culture::CultureType,
+) -> Result<(), EditError> {
+    find_burg_mut(world, burg_id)?.kind = kind;
+    Ok(())
+}
+
+pub fn set_burg_features(
+    world: &mut World,
+    burg_id: u16,
+    citadel: bool,
+    plaza: bool,
+    walls: bool,
+    shanty: bool,
+    temple: bool,
+) -> Result<(), EditError> {
+    let b = find_burg_mut(world, burg_id)?;
+    b.has_citadel = citadel;
+    b.has_plaza = plaza;
+    b.has_walls = walls;
+    b.has_shanty = shanty;
+    b.has_temple = temple;
+    Ok(())
+}

@@ -16,9 +16,13 @@ pub mod province;
 pub mod religion;
 pub mod river;
 pub mod state;
+pub mod world_env;
 
 pub use brush::{add_burg_at_cell, delete_burg, paint_heightmap, paint_state_border};
-pub use burg::{rename_burg, set_burg_population, toggle_burg_capital};
+pub use burg::{
+    rename_burg, set_burg_features, set_burg_group, set_burg_kind, set_burg_population,
+    toggle_burg_capital,
+};
 pub use color::normalize_hex;
 pub use culture::{rename_culture, set_culture_color};
 pub use error::EditError;
@@ -27,8 +31,12 @@ pub use religion::{
     remove_culture, remove_province, remove_religion, remove_state, rename_religion,
     set_religion_color,
 };
-pub use river::{rename_river, set_river_width_factor};
+pub use river::{remove_river, rename_river, set_river_type, set_river_width_factor};
 pub use state::{rename_state, set_state_color, set_state_form};
+pub use world_env::{
+    rename_biome, rename_lake, set_biome_color, set_biome_habitability, set_biome_move_cost,
+    set_lake_group,
+};
 
 /// Ephemeral editing state for egui bindings.
 ///
