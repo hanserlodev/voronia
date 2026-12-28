@@ -1,3 +1,43 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DirtyFlags(u32);
+
+impl DirtyFlags {
+    pub const NONE: Self = Self(0);
+    pub const HEIGHTMAP: Self = Self(1 << 0);
+    pub const STATES: Self = Self(1 << 1);
+    pub const PROVINCES: Self = Self(1 << 2);
+    pub const CULTURES: Self = Self(1 << 3);
+    pub const RELIGIONS: Self = Self(1 << 4);
+    pub const BIOMES: Self = Self(1 << 5);
+    pub const ZONES: Self = Self(1 << 6);
+    pub const RIVERS: Self = Self(1 << 7);
+    pub const ROUTES: Self = Self(1 << 8);
+    pub const BURGS: Self = Self(1 << 9);
+    pub const FULL_RELOAD: Self = Self(1 << 31);
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0 && other.0 != 0
+    }
+
+    pub fn insert(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = 0;
+    }
+
+    pub fn take(&mut self) -> Self {
+        let prev = *self;
+        self.0 = 0;
+        prev
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LayerFlags {
     // Landmass
@@ -622,5 +662,24 @@ mod tests {
                 DrawItem::Mesh(ids.coastline_stroke)
             ]
         );
+    }
+
+    #[test]
+    fn dirty_flags_insert_contains_and_take() {
+        let mut flags = DirtyFlags::NONE;
+        assert!(flags.is_empty());
+        assert!(!flags.contains(DirtyFlags::STATES));
+
+        flags.insert(DirtyFlags::STATES);
+        flags.insert(DirtyFlags::BIOMES);
+        assert!(!flags.is_empty());
+        assert!(flags.contains(DirtyFlags::STATES));
+        assert!(flags.contains(DirtyFlags::BIOMES));
+        assert!(!flags.contains(DirtyFlags::CULTURES));
+
+        let taken = flags.take();
+        assert!(flags.is_empty());
+        assert!(taken.contains(DirtyFlags::STATES));
+        assert!(taken.contains(DirtyFlags::BIOMES));
     }
 }
