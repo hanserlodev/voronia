@@ -98,6 +98,8 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
         ui.toggle_value(&mut ctx.overviews.show_markets, "Markets");
         ui.toggle_value(&mut ctx.overviews.show_deals, "Deals");
         ui.toggle_value(&mut ctx.overviews.show_production, "Production");
+        ui.toggle_value(&mut ctx.overviews.show_compare_prices, "Prices");
+        ui.toggle_value(&mut ctx.overviews.show_production_chains, "Chains");
         ui.toggle_value(&mut ctx.overviews.show_heightmap_editor, "Heightmap");
         ui.toggle_value(&mut ctx.overviews.show_markers, "Markers");
         ui.toggle_value(&mut ctx.overviews.show_notes, "Notes");

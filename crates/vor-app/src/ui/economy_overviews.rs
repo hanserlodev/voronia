@@ -23,6 +23,15 @@ pub fn show_economy_windows(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) 
     if oc.state.show_production {
         show_production_window(ctx, oc);
     }
+    if oc.state.show_compare_prices {
+        show_compare_prices_window(ctx, oc);
+    }
+    if oc.state.show_production_chains {
+        show_production_chains_window(ctx, oc);
+    }
+    if oc.state.selected_trade.is_some() {
+        show_trade_detail_window(ctx, oc);
+    }
 }
 
 fn show_routes_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
@@ -781,4 +790,239 @@ fn show_production_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
             });
         });
     oc.state.show_production = open;
+}
+
+fn show_compare_prices_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_compare_prices;
+    egui::Window::new("Compare Market Prices")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([780.0, 420.0])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Filter good:");
+                ui.text_edit_singleline(&mut oc.state.prices_filter);
+            });
+            ui.separator();
+
+            let active_markets: Vec<&vor_core::entities::market::Market> = oc
+                .world
+                .markets
+                .iter()
+                .filter(|m| m.id > 0 && !m.removed)
+                .take(12)
+                .collect();
+            if active_markets.is_empty() {
+                ui.label("No markets in this world.");
+                return;
+            }
+            let filter = oc.state.prices_filter.to_lowercase();
+
+            egui::ScrollArea::both().max_height(340.0).show(ui, |ui| {
+                egui::Grid::new("compare_prices_grid")
+                    .striped(true)
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label("");
+                        ui.strong("Good");
+                        ui.strong("Base");
+                        for m in &active_markets {
+                            let label: String = if m.name.is_empty() {
+                                format!("M#{}", m.id)
+                            } else {
+                                m.name.chars().take(8).collect()
+                            };
+                            ui.strong(label).on_hover_text(&m.name);
+                        }
+                        ui.end_row();
+
+                        for g in oc
+                            .world
+                            .goods
+                            .iter()
+                            .filter(|g| g.id > 0 && !g.removed)
+                            .filter(|g| {
+                                filter.is_empty() || g.name.to_lowercase().contains(&filter)
+                            })
+                        {
+                            color_swatch(ui, &g.color);
+                            ui.label(&g.name);
+                            ui.label(format!("{:.1}", g.value));
+                            let gid_key = g.id.to_string();
+                            for m in &active_markets {
+                                if let Some(mg) = m.goods.get(&gid_key) {
+                                    let ratio = if g.value > 0.0 {
+                                        mg.price / g.value
+                                    } else {
+                                        1.0
+                                    };
+                                    let col = if ratio < 0.85 {
+                                        egui::Color32::from_rgb(100, 210, 120)
+                                    } else if ratio > 1.25 {
+                                        egui::Color32::from_rgb(235, 100, 100)
+                                    } else {
+                                        egui::Color32::LIGHT_GRAY
+                                    };
+                                    ui.colored_label(col, format!("{:.1}", mg.price))
+                                        .on_hover_text(format!("Stock: {:.1}", mg.stock));
+                                } else {
+                                    ui.label("—");
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+        });
+    oc.state.show_compare_prices = open;
+}
+
+fn show_production_chains_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let mut open = oc.state.show_production_chains;
+    egui::Window::new("Production Chains")
+        .open(&mut open)
+        .resizable(true)
+        .default_size([620.0, 420.0])
+        .show(ctx, |ui| {
+            let goods: Vec<&vor_core::entities::good::Good> = oc
+                .world
+                .goods
+                .iter()
+                .filter(|g| g.id > 0 && !g.removed)
+                .collect();
+            if goods.is_empty() {
+                ui.label("No goods loaded.");
+                return;
+            }
+            if oc.state.selected_chain_good_id == 0 {
+                oc.state.selected_chain_good_id = goods[0].id;
+            }
+
+            ui.columns(2, |cols| {
+                egui::ScrollArea::vertical()
+                    .id_salt("chains_good_list")
+                    .max_height(360.0)
+                    .show(&mut cols[0], |ui| {
+                        for g in &goods {
+                            let sel = oc.state.selected_chain_good_id == g.id;
+                            ui.horizontal(|ui| {
+                                color_swatch(ui, &g.color);
+                                if ui.selectable_label(sel, &g.name).clicked() {
+                                    oc.state.selected_chain_good_id = g.id;
+                                }
+                            });
+                        }
+                    });
+
+                let sel_id = oc.state.selected_chain_good_id;
+                if let Some(g) = goods.iter().find(|g| g.id == sel_id) {
+                    cols[1].heading(&g.name);
+                    cols[1].label(format!(
+                        "Base value: {:.1} · Unit: {} · Tags: {}",
+                        g.value,
+                        g.unit,
+                        g.tags.join(", ")
+                    ));
+                    cols[1].separator();
+                    cols[1].strong("Recipe Inputs:");
+                    if g.recipes.is_empty() {
+                        cols[1].label("  (raw resource — harvested from biomes/cells)");
+                    } else {
+                        for (ri, rec) in g.recipes.iter().enumerate() {
+                            cols[1].label(format!("Recipe #{}:", ri + 1));
+                            for (ing_str, &amt) in rec {
+                                let ing_id = ing_str.parse::<u16>().unwrap_or(0);
+                                let ing_name = goods
+                                    .iter()
+                                    .find(|x| x.id == ing_id)
+                                    .map(|x| x.name.as_str())
+                                    .unwrap_or("?");
+                                if cols[1].link(format!("  • {ing_name} × {amt:.2}")).clicked() {
+                                    oc.state.selected_chain_good_id = ing_id;
+                                }
+                            }
+                        }
+                    }
+
+                    cols[1].separator();
+                    cols[1].strong("Used In:");
+                    let sel_key = sel_id.to_string();
+                    let consumers: Vec<(u16, String)> = goods
+                        .iter()
+                        .filter(|other| other.recipes.iter().any(|r| r.contains_key(&sel_key)))
+                        .map(|other| (other.id, other.name.clone()))
+                        .collect();
+                    if consumers.is_empty() {
+                        cols[1].label("  (final consumer good)");
+                    } else {
+                        for (cid, cname) in consumers {
+                            if cols[1].link(format!("  → {cname}")).clicked() {
+                                oc.state.selected_chain_good_id = cid;
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    oc.state.show_production_chains = open;
+}
+
+fn show_trade_detail_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
+    let Some(info) = oc.state.selected_trade.clone() else {
+        return;
+    };
+    let mut open = true;
+    egui::Window::new("Trade Shipment Details")
+        .open(&mut open)
+        .resizable(false)
+        .default_size([320.0, 180.0])
+        .show(ctx, |ui| {
+            let from_b = oc.world.burgs.iter().find(|b| b.id == info.from_burg);
+            let to_b = oc.world.burgs.iter().find(|b| b.id == info.to_burg);
+            let good = oc.world.goods.iter().find(|g| g.id == info.good_id);
+
+            ui.horizontal(|ui| {
+                if let Some(g) = good {
+                    color_swatch(ui, &g.color);
+                    ui.heading(&g.name);
+                } else {
+                    ui.heading(format!("Good #{}", info.good_id));
+                }
+                ui.label(if info.is_sea { "(Ship)" } else { "(Wagon)" });
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("From:");
+                if let Some(b) = from_b {
+                    let pos = b.position;
+                    let bid = b.id;
+                    if ui.link(&b.name).clicked() {
+                        focus_point(oc.camera, pos);
+                        oc.edit_buffer.selected_entity_id = Some(SelectedEntity::Burg(bid));
+                        oc.edit_buffer.load_entity(oc.world);
+                        *oc.active_tab = TabId::Info;
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("To:");
+                if let Some(b) = to_b {
+                    let pos = b.position;
+                    let bid = b.id;
+                    if ui.link(&b.name).clicked() {
+                        focus_point(oc.camera, pos);
+                        oc.edit_buffer.selected_entity_id = Some(SelectedEntity::Burg(bid));
+                        oc.edit_buffer.load_entity(oc.world);
+                        *oc.active_tab = TabId::Info;
+                    }
+                }
+            });
+            ui.label(format!(
+                "Volume: {:.1} units · Value: {:.1} · Tax: {:.1}",
+                info.units, info.total_value, info.total_tax
+            ));
+        });
+    if !open {
+        oc.state.selected_trade = None;
+    }
 }

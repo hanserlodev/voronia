@@ -56,6 +56,8 @@ pub struct OverviewsState {
     pub show_markets: bool,
     pub show_deals: bool,
     pub show_production: bool,
+    pub show_compare_prices: bool,
+    pub show_production_chains: bool,
     pub show_heightmap_editor: bool,
     pub show_markers: bool,
     pub show_notes: bool,
@@ -91,6 +93,9 @@ pub struct OverviewsState {
     pub hm_salt: u32,
     pub merge_state_from: u16,
     pub merge_state_into: u16,
+    pub prices_filter: String,
+    pub selected_chain_good_id: u16,
+    pub selected_trade: Option<vor_render::trade_animation::TradeBatchInfo>,
 
     pub states_sort: SortState,
     pub provinces_sort: SortState,

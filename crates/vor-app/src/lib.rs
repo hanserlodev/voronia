@@ -1327,6 +1327,12 @@ impl State {
                         self.window.inner_size().height as f32,
                     ];
                     let world = self.camera.screen_to_world(self.cursor_screen, size);
+                    if self.layer_flags.trade {
+                        let pick_r = (self.camera.extent_y * 0.025).max(8.0);
+                        if let Some(info) = self.trade_animator.pick_marker(world, pick_r) {
+                            self.overviews.selected_trade = Some(info);
+                        }
+                    }
                     self.picked_cell = pick_cell(world, &self.world.pack.points);
                     self.edit_buffer.selected_entity_id = None;
                 }

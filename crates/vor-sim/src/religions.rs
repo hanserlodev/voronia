@@ -178,7 +178,19 @@ pub fn generate_religions(
             } else {
                 0.0
             };
-            let passage_cost = 10.0; // simplified biome passage cost
+            let has_route = pack
+                .cells
+                .routes
+                .get(cell_id)
+                .is_some_and(|m| m.to.iter().any(|&(dst, _)| dst == next as u32));
+            let is_water = pack.cells.height.get(next).copied().unwrap_or(0) < 20;
+            let passage_cost = if has_route {
+                1.0
+            } else if is_water {
+                50.0
+            } else {
+                10.0
+            };
             let cell_cost = culture_cost + state_cost + passage_cost;
             let total_cost = p + 10.0 + cell_cost / religion.expansionism;
 

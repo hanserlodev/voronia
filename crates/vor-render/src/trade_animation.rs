@@ -22,12 +22,30 @@ const SWITCH_COST: f64 = 20.0;
 const MARKER_SIZE: f32 = 4.0;
 const BASE_DURATION: f32 = 5.0;
 
+/// Summary of a trade batch returned when picking an animated trade marker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TradeBatchInfo {
+    pub from_burg: u16,
+    pub to_burg: u16,
+    pub good_id: u16,
+    pub units: f32,
+    pub total_value: f32,
+    pub total_tax: f32,
+    pub is_sea: bool,
+}
+
 #[derive(Debug, Clone)]
 struct TradeBatch {
     points: Vec<[f32; 2]>,
     cumulative: Vec<f32>,
     land_fraction: f32,
     color: [f32; 4],
+    from_burg: u16,
+    to_burg: u16,
+    good_id: u16,
+    units: f32,
+    total_value: f32,
+    total_tax: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -64,6 +82,33 @@ impl TradeAnimator {
     /// Number of usable deal batches (for diagnostics).
     pub fn batch_count(&self) -> usize {
         self.batches.len()
+    }
+
+    /// Picks the closest active trade marker within `radius` world units of `world_pos`.
+    pub fn pick_marker(&self, world_pos: [f32; 2], radius: f32) -> Option<TradeBatchInfo> {
+        let r2 = radius.max(1.0).powi(2);
+        let mut best: Option<(f32, &TradeBatch)> = None;
+        for marker in &self.active {
+            let Some(batch) = self.batches.get(marker.batch) else {
+                continue;
+            };
+            let Some(pt) = point_at(batch, marker.t) else {
+                continue;
+            };
+            let d2 = (pt[0] - world_pos[0]).powi(2) + (pt[1] - world_pos[1]).powi(2);
+            if d2 <= r2 && best.is_none_or(|(bd, _)| d2 < bd) {
+                best = Some((d2, batch));
+            }
+        }
+        best.map(|(_, b)| TradeBatchInfo {
+            from_burg: b.from_burg,
+            to_burg: b.to_burg,
+            good_id: b.good_id,
+            units: b.units,
+            total_value: b.total_value,
+            total_tax: b.total_tax,
+            is_sea: b.land_fraction < 0.5,
+        })
     }
 
     fn seed_markers(&mut self) {
@@ -249,8 +294,16 @@ fn direction_at(batch: &TradeBatch, t: f32) -> f32 {
     (b[1] - a[1]).atan2(b[0] - a[0])
 }
 
+struct GroupAgg {
+    color: [f32; 4],
+    good_id: u16,
+    units: f32,
+    total_value: f32,
+    total_tax: f32,
+}
+
 fn build_batches(world: &World) -> Vec<TradeBatch> {
-    let mut groups: BTreeMap<(u16, u16), [f32; 4]> = BTreeMap::new();
+    let mut groups: BTreeMap<(u16, u16), GroupAgg> = BTreeMap::new();
     for deal in &world.deals {
         let start = deal_burg(world, deal, true);
         let end = deal_burg(world, deal, false);
@@ -267,7 +320,16 @@ fn build_batches(world: &World) -> Vec<TradeBatch> {
             .map(|g| hex_color_to_linear(&g.color))
             .unwrap_or([0.8, 0.6, 0.2, 0.9]);
         let color = [color[0], color[1], color[2], 0.95];
-        groups.entry((start, end)).or_insert(color);
+        let entry = groups.entry((start, end)).or_insert(GroupAgg {
+            color,
+            good_id: deal.good,
+            units: 0.0,
+            total_value: 0.0,
+            total_tax: 0.0,
+        });
+        entry.units += deal.units;
+        entry.total_value += deal.units * deal.price;
+        entry.total_tax += deal.tax;
     }
 
     let is_water: Vec<bool> = {
@@ -289,7 +351,7 @@ fn build_batches(world: &World) -> Vec<TradeBatch> {
     let mut batches = Vec::new();
     // Bound the work before pathfinding (huge imported economies can have
     // thousands of market pairs).
-    for ((start, end), color) in groups.into_iter().take(300) {
+    for ((start, end), agg) in groups.into_iter().take(300) {
         let Some(start_cell) = burg_cell(world, start) else {
             continue;
         };
@@ -326,7 +388,13 @@ fn build_batches(world: &World) -> Vec<TradeBatch> {
             points,
             cumulative,
             land_fraction,
-            color,
+            color: agg.color,
+            from_burg: start,
+            to_burg: end,
+            good_id: agg.good_id,
+            units: agg.units,
+            total_value: agg.total_value,
+            total_tax: agg.total_tax,
         });
     }
 
