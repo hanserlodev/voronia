@@ -137,23 +137,34 @@ fn append_water_gap_with_positions(
                 continue;
             }
 
-            let nx = -dy / len * GAP_HALF_WIDTH;
-            let ny = dx / len * GAP_HALF_WIDTH;
+            // Extrude ONLY toward the water cell (`nb`) so the gap quad never
+            // overlaps the semi-transparent land fill (which would double the
+            // alpha into a jagged halo band around lakes and coasts).
+            let mut nx = -dy / len * GAP_HALF_WIDTH;
+            let mut ny = dx / len * GAP_HALF_WIDTH;
+            if let Some(&nb_pt) = pack.points.get(nb) {
+                let mx = 0.5 * (a[0] + b[0]);
+                let my = 0.5 * (a[1] + b[1]);
+                if (nb_pt[0] - mx) * nx + (nb_pt[1] - my) * ny < 0.0 {
+                    nx = -nx;
+                    ny = -ny;
+                }
+            }
             let base = mesh.vertices.len() as u32;
+            mesh.vertices.push(HeightmapVertex {
+                pos: a,
+                color: color_p,
+            });
             mesh.vertices.push(HeightmapVertex {
                 pos: [a[0] + nx, a[1] + ny],
                 color: color_p,
             });
             mesh.vertices.push(HeightmapVertex {
-                pos: [a[0] - nx, a[1] - ny],
+                pos: b,
                 color: color_p,
             });
             mesh.vertices.push(HeightmapVertex {
                 pos: [b[0] + nx, b[1] + ny],
-                color: color_p,
-            });
-            mesh.vertices.push(HeightmapVertex {
-                pos: [b[0] - nx, b[1] - ny],
                 color: color_p,
             });
             mesh.indices.extend_from_slice(&[

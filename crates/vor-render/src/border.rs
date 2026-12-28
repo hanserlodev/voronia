@@ -67,11 +67,19 @@ pub fn build_border_mesh(pack: &Pack, kind: BorderKind) -> HeightmapMesh {
                 for seg in chain.windows(2) {
                     push_quad(&mut acc, seg[0], seg[1], style.width, style.color);
                 }
+                for &pt in chain.iter().skip(1).take(chain.len().saturating_sub(2)) {
+                    push_dot(&mut acc, pt, style.width * 0.5, style.color);
+                }
             }
             Some([on, off]) if on > 0.0 => {
                 for seg in crate::route_layer::dash_segments_pub(chain, [on, off]) {
                     for run in seg.windows(2) {
                         push_quad(&mut acc, run[0], run[1], style.width, style.color);
+                    }
+                    // Smooth round join at interior vertices of a dash segment
+                    // so bent dashes never split with V-notches when zoomed in.
+                    for &pt in seg.iter().skip(1).take(seg.len().saturating_sub(2)) {
+                        push_dot(&mut acc, pt, style.width * 0.5, style.color);
                     }
                 }
             }

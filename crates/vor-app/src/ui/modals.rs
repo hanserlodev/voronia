@@ -298,3 +298,121 @@ pub fn new_map_modal(
     }
     request
 }
+
+/// Action chosen by the user on the startup Welcome screen.
+#[derive(Debug, Clone)]
+pub enum WelcomeAction {
+    OpenFile(PathBuf),
+    OpenNewMapDialog,
+    QuickRandomWorld,
+    ExploreCurrent,
+}
+
+/// Centered startup Welcome screen shown when Voronia is launched without a
+/// map file argument.
+pub fn welcome_modal(ctx: &egui::Context, show: &mut bool) -> Option<WelcomeAction> {
+    if !*show {
+        return None;
+    }
+    let mut action = None;
+    let mut close = false;
+    let accent = egui::Color32::from_rgb(0xd4, 0xa2, 0x59);
+
+    egui::Window::new("Welcome to Voronia")
+        .collapsible(false)
+        .resizable(false)
+        .title_bar(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .fixed_size(egui::vec2(420.0, 290.0))
+        .show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("VORONIA")
+                        .size(26.0)
+                        .strong()
+                        .color(accent),
+                );
+                ui.label(
+                    egui::RichText::new("Native Cartographic World Generator & Editor")
+                        .size(13.0)
+                        .color(egui::Color32::from_rgb(0xa8, 0xb2, 0xc3)),
+                );
+                ui.add_space(12.0);
+            });
+
+            ui.separator();
+            ui.add_space(10.0);
+
+            let btn_size = egui::vec2(ui.available_width(), 34.0);
+            if ui
+                .add_sized(
+                    btn_size,
+                    egui::Button::new(
+                        egui::RichText::new("Open Map (.map / .vorn)…")
+                            .size(14.0)
+                            .strong(),
+                    ),
+                )
+                .clicked()
+            {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Open Map")
+                    .add_filter("Maps (.map, .vorn)", &["map", "vorn"])
+                    .add_filter("Azgaar FMG (.map)", &["map"])
+                    .add_filter("Voronia (.vorn)", &["vorn"])
+                    .pick_file()
+                {
+                    action = Some(WelcomeAction::OpenFile(path));
+                    close = true;
+                }
+            }
+            ui.add_space(6.0);
+            if ui
+                .add_sized(
+                    btn_size,
+                    egui::Button::new(egui::RichText::new("Generate Custom World…").size(14.0)),
+                )
+                .clicked()
+            {
+                action = Some(WelcomeAction::OpenNewMapDialog);
+                close = true;
+            }
+            ui.add_space(6.0);
+            if ui
+                .add_sized(
+                    btn_size,
+                    egui::Button::new(egui::RichText::new("Quick Random World").size(14.0)),
+                )
+                .clicked()
+            {
+                action = Some(WelcomeAction::QuickRandomWorld);
+                close = true;
+            }
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.vertical_centered(|ui| {
+                if ui
+                    .button(
+                        egui::RichText::new("Explore Current Map →")
+                            .size(13.0)
+                            .color(accent),
+                    )
+                    .clicked()
+                {
+                    action = Some(WelcomeAction::ExploreCurrent);
+                    close = true;
+                }
+                ui.add_space(4.0);
+                ui.small(
+                    "Tip: Right-click any region to inspect · Shift+Click to paint · 0/F to fit",
+                );
+            });
+        });
+
+    if close {
+        *show = false;
+    }
+    action
+}

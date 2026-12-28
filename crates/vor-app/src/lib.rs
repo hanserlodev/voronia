@@ -79,6 +79,7 @@ pub struct ViewerConfig {
     pub map_path: PathBuf,
     pub world: World,
     pub mesh: HeightmapMesh,
+    pub show_welcome: bool,
 }
 
 const PANEL_WIDTH: f32 = 240.0;
@@ -256,6 +257,7 @@ impl App {
             map_path,
             world,
             mesh,
+            show_welcome: false,
         };
         self.state = None;
         let mut new_state = pollster::block_on(init_state(window.clone(), cfg));
@@ -364,6 +366,7 @@ struct State {
     show_save_modal: bool,
     show_load_modal: bool,
     show_new_modal: bool,
+    show_welcome_modal: bool,
     /// "New Map" dialog fields + pending generation request.
     new_map_form: ui::NewMapForm,
     pending_new_map: Option<worldgen::NewMapRequest>,
@@ -1100,6 +1103,7 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
     camera.frame_bounds(world_bounds_min, world_bounds_max);
 
     let egui_ctx = egui::Context::default();
+    ui::apply_voronia_theme(&egui_ctx);
     let pixels_per_point = window.scale_factor() as f32;
     let egui_winit = egui_winit::State::new(
         egui_ctx.clone(),
@@ -1240,6 +1244,7 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         show_save_modal: false,
         show_load_modal: false,
         show_new_modal: false,
+        show_welcome_modal: cfg.show_welcome,
         new_map_form: ui::NewMapForm::default(),
         pending_new_map: None,
         pending_load_path: None,
@@ -1609,6 +1614,7 @@ impl State {
         let show_save = &mut self.show_save_modal;
         let show_load = &mut self.show_load_modal;
         let show_new = &mut self.show_new_modal;
+        let show_welcome = &mut self.show_welcome_modal;
         let new_map_form = &mut self.new_map_form;
         let pending_new_map = &mut self.pending_new_map;
         let pending_load_path = &mut self.pending_load_path;
@@ -1909,6 +1915,22 @@ impl State {
                     *pending_new_map = Some(request);
                 }
             }
+            if let Some(welcome_action) = ui::welcome_modal(ctx, show_welcome) {
+                match welcome_action {
+                    ui::WelcomeAction::OpenFile(path) => *pending_load_path = Some(path),
+                    ui::WelcomeAction::OpenNewMapDialog => *show_new = true,
+                    ui::WelcomeAction::QuickRandomWorld => {
+                        *pending_new_map = Some(worldgen::NewMapRequest {
+                            seed: String::new(),
+                            width: 1000,
+                            height: 700,
+                            cells: 8000,
+                            template: None,
+                        });
+                    }
+                    ui::WelcomeAction::ExploreCurrent => {}
+                }
+            }
 
             // FMG `#scaleBar` (screen-space): white top line w2, dark bottom
             // line offset +2, dark ticks at each fifth, 6 labels ABOVE.
@@ -2185,7 +2207,9 @@ impl State {
             }
         }
 
-        // FMG `#labels > #burgLabels`: per-group sizes/offsets, fill #3e3e4b.
+        // FMG `#labels > #burgLabels`: horizontally centered above each burg
+        // icon (`dy` negative lifts above the marker) with a subtle light halo
+        // so labels stay legible over routes and coastlines.
         if self.layer_flags.burgs && self.layer_flags.labels {
             for b in &world.burgs {
                 if b.removed {
@@ -2197,20 +2221,35 @@ impl State {
                         / 100.0;
                 let font_px = (font_world * zoom_scale).max(1.0);
                 let s = self.camera.world_to_screen(b.position, surface);
-                if s[0] < -120.0
+                if s[0] < -160.0
                     || s[1] < -40.0
-                    || s[0] > surface[0] + 120.0
+                    || s[0] > surface[0] + 160.0
                     || s[1] > surface[1] + 40.0
                 {
                     continue;
                 }
-                text_labels.push(vor_render::Label::new(
-                    &b.name,
-                    s[0],
-                    s[1] - font_px * (1.0 + dy_em),
-                    font_px,
-                    [0.243, 0.243, 0.294, 1.0], // #3e3e4b
-                ));
+                // Center horizontally (FMG `text-anchor: middle`) and place
+                // cleanly above the burg icon (`dy_em` is negative, e.g. -0.5).
+                let est_w = b.name.chars().count() as f32 * font_px * 0.52;
+                let lx = s[0] - est_w * 0.5;
+                let ly = s[1] - font_px * (1.15 - dy_em);
+                // Crisp 4-direction subtle white halo behind dark ink.
+                let halo = [1.0, 1.0, 1.0, 0.72];
+                for [ox, oy] in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
+                    text_labels.push(vor_render::Label::new(
+                        &b.name,
+                        lx + ox,
+                        ly + oy,
+                        font_px,
+                        halo,
+                    ));
+                }
+                let ink = if b.is_capital || b.group == "capital" {
+                    [0.14, 0.14, 0.19, 1.0]
+                } else {
+                    [0.243, 0.243, 0.294, 1.0] // #3e3e4b
+                };
+                text_labels.push(vor_render::Label::new(&b.name, lx, ly, font_px, ink));
             }
         }
 
@@ -2566,14 +2605,29 @@ pub fn run_cli() -> anyhow::Result<()> {
             map_path: PathBuf::from(format!("generated-{}.map", world.header.seed)),
             world,
             mesh,
+            show_welcome: false,
         };
         return run(cfg).map_err(|e| anyhow::anyhow!("viewer: {e}"));
     }
 
     if args.len() < 2 {
-        anyhow::bail!(
-            "usage: vor <path-to-.map|.vorn> [--export-vorn]\n       vor --generate [--seed S] [--width N] [--height N] [--cells N] [--template NAME] [--export-vorn]"
-        );
+        info!("no map argument given; generating initial showcase world with welcome screen");
+        let request = worldgen::NewMapRequest {
+            seed: "voronia".to_string(),
+            width: 1000,
+            height: 700,
+            cells: 8000,
+            template: Some("Continents".to_string()),
+        };
+        let world = worldgen::generate_world(&request)?;
+        let mesh = worldgen::landmass_mesh(&world);
+        let cfg = ViewerConfig {
+            map_path: PathBuf::from("voronia-world.vorn"),
+            world,
+            mesh,
+            show_welcome: true,
+        };
+        return run(cfg).map_err(|e| anyhow::anyhow!("viewer: {e}"));
     }
     let path_idx = args
         .iter()
@@ -2623,6 +2677,7 @@ pub fn run_cli() -> anyhow::Result<()> {
         map_path: path,
         world,
         mesh: landmass_mesh,
+        show_welcome: false,
     };
     run(cfg).map_err(|e| anyhow::anyhow!("viewer: {e}"))
 }
