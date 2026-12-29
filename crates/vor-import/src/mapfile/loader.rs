@@ -75,7 +75,11 @@ impl Loader {
         // --- Grid general (slot [6] JSON) ---
         let grid_general = crate::mapfile::cells::parse_grid_general(raw.get(6))?;
 
-        // --- Regenerated geometry: place_points ---
+        // --- Grid points & Voronoi ---
+        // Prefer bit-exact regenerated `place_points` (Azgaar 1.138.0+), but
+        // if the .map came from an older Azgaar version (e.g. 1.108.x) or a
+        // transformed submap whose slot [6] points diverge from `place_points`,
+        // fall back to the exact `points`/`boundary`/`spacing` stored in slot [6].
         let placed = place_points(
             header.graph_width as f64,
             header.graph_height as f64,
@@ -83,54 +87,59 @@ impl Loader {
             &header.seed,
         );
 
-        // Sanity: `place_points` must yield the same number of cells as slot [6].points.
-        if placed.points.len() != grid_general.points.len() {
-            return Err(LoadError::Geometry(format!(
-                "place_points count {} != slot[6].points count {} — seed/width/height/cellsDesired mismatch",
-                placed.points.len(),
-                grid_general.points.len()
-            )));
-        }
-
-        // --- Voronoi grid ---
-        let points_n = placed.points.len();
-        let all_points: Vec<[f64; 2]> = placed
-            .points
-            .iter()
-            .cloned()
-            .chain(placed.boundary.iter().cloned())
-            .collect();
-        let delaunay = from_pairs(&all_points);
-        let voronoi = calculate_voronoi(&delaunay, &all_points, points_n as u32);
+        let build_from_grid = |pts: &[[f64; 2]], bnd: &[[f64; 2]], spacing: f64| {
+            let n = pts.len();
+            let all_points: Vec<[f64; 2]> = pts.iter().chain(bnd.iter()).cloned().collect();
+            let delaunay = from_pairs(&all_points);
+            let voronoi = calculate_voronoi(&delaunay, &all_points, n as u32);
+            (voronoi, spacing)
+        };
 
         // --- Slots [7]-[11] → grid.cells (attributes) ---
         let grid_cells: GridCells =
             parse_grid_cells(raw.get(7), raw.get(8), raw.get(9), raw.get(10), raw.get(11));
-        // Sanity: GridCells must have the same length as `points_n`.
         let n_cells = grid_cells.height.len();
-        if n_cells != points_n {
-            return Err(LoadError::Geometry(format!(
-                "grid.cells h length={} != points count {} — archive mismatch",
-                n_cells, points_n
-            )));
-        }
+
+        let (mut grid_pts, mut grid_bnd, mut grid_spacing, mut voronoi) =
+            if placed.points.len() == n_cells {
+                let (v, sp) = build_from_grid(&placed.points, &placed.boundary, placed.spacing);
+                (placed.points.clone(), placed.boundary.clone(), sp, v)
+            } else if grid_general.points.len() == n_cells && !grid_general.boundary.is_empty() {
+                let pts: Vec<[f64; 2]> = grid_general
+                    .points
+                    .iter()
+                    .map(|p| [p[0] as f64, p[1] as f64])
+                    .collect();
+                let bnd: Vec<[f64; 2]> = grid_general
+                    .boundary
+                    .iter()
+                    .map(|p| [p[0] as f64, p[1] as f64])
+                    .collect();
+                let sp = grid_general.spacing as f64;
+                let (v, sp) = build_from_grid(&pts, &bnd, sp);
+                (pts, bnd, sp, v)
+            } else {
+                return Err(LoadError::Geometry(format!(
+                    "grid.cells h length={} != place_points {} / slot[6].points {}",
+                    n_cells,
+                    placed.points.len(),
+                    grid_general.points.len()
+                )));
+            };
 
         // --- reGraph → Pack ---
-        // The grid features (slot [6].features, not slot [12]) are the ones Azgaar uses
-        // during `reGraph` to distinguish lakes from internal oceans (`features[f].type === "lake"`).
-        // Slot [12] carries `pack.features` (post-markup), different from the grid ones.
         let features_kind: Vec<vor_core::feature::FeatureType> =
             crate::mapfile::cells::parse_grid_features_kind(raw.get(6))?;
 
-        let (mut pack, new_points_f64) = re_graph(
-            &placed.points,
-            &placed.boundary,
+        let (mut pack, mut new_points_f64) = re_graph(
+            &grid_pts,
+            &grid_bnd,
             &voronoi,
             &grid_cells.height,
             &grid_cells.water_type,
             &grid_cells.feature_id,
             &features_kind,
-            placed.spacing,
+            grid_spacing,
         );
 
         // --- PackCells attributes (slots [16]-[27], [36], [40], [44]) ---
@@ -150,6 +159,48 @@ impl Loader {
             raw.get(40),
             raw.get(44),
         );
+
+        // If `place_points` produced a slightly different pack cell count than
+        // the serialized attributes (e.g. legacy Azgaar 1.108.x), retry `re_graph`
+        // using the exact `points`/`boundary`/`spacing` stored in slot [6].
+        let expected_from_file = pack_cells.biome.len();
+        if expected_from_file > 0
+            && pack.points.len() != expected_from_file
+            && grid_general.points.len() == n_cells
+            && !grid_general.boundary.is_empty()
+        {
+            let pts: Vec<[f64; 2]> = grid_general
+                .points
+                .iter()
+                .map(|p| [p[0] as f64, p[1] as f64])
+                .collect();
+            let bnd: Vec<[f64; 2]> = grid_general
+                .boundary
+                .iter()
+                .map(|p| [p[0] as f64, p[1] as f64])
+                .collect();
+            let sp = grid_general.spacing as f64;
+            let (v2, sp2) = build_from_grid(&pts, &bnd, sp);
+            let (pack2, new_pts2) = re_graph(
+                &pts,
+                &bnd,
+                &v2,
+                &grid_cells.height,
+                &grid_cells.water_type,
+                &grid_cells.feature_id,
+                &features_kind,
+                sp2,
+            );
+            if pack2.points.len() == expected_from_file {
+                grid_pts = pts;
+                grid_bnd = bnd;
+                grid_spacing = sp2;
+                voronoi = v2;
+                pack = pack2;
+                new_points_f64 = new_pts2;
+            }
+        }
+        let _ = (&grid_pts, &grid_bnd, grid_spacing);
         // The expected length is pack.points.len() (per `re_graph`).
         let expected = pack.points.len();
         // Tracks mismatches; we emit a single aggregated error if lengths differ.

@@ -353,7 +353,6 @@ impl App {
 }
 
 struct State {
-    window: Arc<Window>,
     renderer: Renderer,
     egui_ctx: egui::Context,
     egui_winit: egui_winit::State,
@@ -467,6 +466,9 @@ struct State {
     /// Camera `extent_y` right after initial framing — reference for zoom
     /// scaling of text/graticule labels.
     fit_extent_y: f32,
+    /// Declared LAST so `renderer` (which owns `wgpu::Surface`) and all GPU
+    /// resources drop BEFORE the Wayland/X11 `Window` handle (prevents SIGSEGV on exit).
+    window: Arc<Window>,
 }
 
 async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {

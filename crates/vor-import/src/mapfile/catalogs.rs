@@ -472,9 +472,9 @@ pub struct BurgRaw {
     pub culture: u16,
     #[serde(default)]
     pub feature: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub capital: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub port: u8,
     #[serde(default)]
     pub population: f32,
@@ -482,24 +482,39 @@ pub struct BurgRaw {
     pub treasury: f32,
     #[serde(default)]
     pub product: f32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub plaza: u8,
     #[serde(rename = "type", default)]
     pub kind_str: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub citadel: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub walls: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub shanty: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub temple: u8,
-    #[serde(default)]
+    #[serde(default, alias = "lock", deserialize_with = "de_bool_or_u8")]
     pub locked: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
     pub removed: u8,
     #[serde(default)]
     pub coa: serde_json::Value,
+}
+
+/// Accepts either an integer (`0`/`1`/feature-id) or a JSON boolean (`false`/`true`)
+/// for legacy Azgaar 1.108.x flags (`removed: true`, `lock: true`, etc.).
+fn de_bool_or_u8<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(deserializer)?;
+    match v {
+        serde_json::Value::Bool(b) => Ok(u8::from(b)),
+        serde_json::Value::Number(n) => Ok(n.as_u64().map(|x| x.min(255) as u8).unwrap_or(0)),
+        serde_json::Value::Null => Ok(0),
+        _ => Ok(0),
+    }
 }
 
 pub fn parse_burgs(slot15: Option<&str>) -> Result<Vec<Burg>, CatalogError> {
@@ -655,8 +670,11 @@ pub fn parse_religions(slot29: Option<&str>) -> Result<Vec<Religion>, CatalogErr
 
 #[derive(Debug, Deserialize)]
 pub struct ProvinceRaw {
+    #[serde(default)]
     pub i: u16,
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub state: u16,
     #[serde(default)]
     pub center: u32,
@@ -666,6 +684,8 @@ pub struct ProvinceRaw {
     pub color: String,
     #[serde(default)]
     pub fullName: String,
+    #[serde(default, deserialize_with = "de_bool_or_u8")]
+    pub removed: u8,
 }
 
 pub fn parse_provinces(slot30: Option<&str>) -> Result<Vec<Province>, CatalogError> {
@@ -696,7 +716,7 @@ pub fn parse_provinces(slot30: Option<&str>) -> Result<Vec<Province>, CatalogErr
             rural_pop: 0.0,
             urban_pop: 0.0,
             locked: false,
-            removed: false,
+            removed: p.removed != 0,
         });
     }
     Ok(out)
