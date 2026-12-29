@@ -1,6 +1,6 @@
 # Voronia — Current state
 
-> Last updated: 27 December 2026 · version `0.5.0`
+> Last updated: 28 December 2026 · version `0.5.0`
 >
 > This is the **functional** status (what works, what is partial, what is
 > missing). For the code map see [`architecture.md`](architecture.md); for the
@@ -8,21 +8,18 @@
 
 ## TL;DR
 
-Voronia now **imports real Azgaar maps and generates complete worlds from a
-seed**, natively in Rust + wgpu:
+Voronia **imports real Azgaar maps, generates complete worlds from a seed, and
+provides full interactive cartographic editing** natively in Rust + wgpu:
 
-- geography: heightmap (14 templates), features, climate, precipitation, biomes;
-- hydrology: depressions, lakes, rivers with flux/width/meander;
-- human geography: cultures, states, provinces, religions, burgs, names, poles;
-- economy: 71 goods, market territories, worker-loop production, prices, deals;
-- infrastructure: roads, trails, sea routes, `cells.routes`;
-- rendering: FMG layer parity (landmass, water/climate, biosphere, human
-  geography, borders, overlay) + animated trade markers;
-- editing foundation: attribute edits, full mesh refresh, snapshot undo/redo.
+- geography: heightmap (10 procedural tools + 14 templates + live `reGraph`), features, climate configurator, precipitation, biomes, submap transform;
+- hydrology: depressions, lakes, rivers with FMG width/meander parity + point-by-point river creator;
+- human geography: cultures, states (including merge), provinces, route-aware religions, burgs (full MFCG flags), 43 Markov namebases;
+- economy: 71 goods, market territories, production, deals, Compare Prices, Production Chains, and clickable animated trade shipments;
+- infrastructure: roads, trails, sea routes, `cells.routes` + point-by-point route creator & live Ruler;
+- rendering: FMG layer parity, smooth burg icons/anchors/haloed labels, outward-only water gaps, incremental GPU `DirtyFlags` updates for brush painting;
+- desktop UX: no-argument startup with Start Sheet, collapsible inspector drawer, top command bar, and native OS file dialogs (`rfd`).
 
-It is **not** a feature-complete Azgaar clone yet: advanced editors (terrain
-brush, manual borders, river editor), coats of arms and military/diplomacy are
-still missing.
+Still deferred to **Part B (v1.0.0)**: coats of arms / emblems, interactive military & diplomacy simulation, full JSON export back to Azgaar, and desktop packaging.
 
 ---
 
@@ -36,28 +33,29 @@ still missing.
 | Features (ocean/lake/island) | ✅ | `markupGrid`/`markupPack`, perimeters, shorelines, lake heights. |
 | Climate | ✅ | Temperature (latitude/tropics/altitude) + precipitation (winds, bands, orography). |
 | Biomes | ✅ | 13-biome catalog + moisture × temperature matrix + wetlands. |
-| Rivers | ✅ / 🟡 | Native hydrology complete; render formula/order fixed; river *visual* parity still being tuned. |
-| Cultures | ✅ | Seeded expansion, types, names from 43 namebases. |
-| States | ✅ | Capital-based expansion, colours, neighbours, names/forms/full names, sales tax. |
-| Provinces | ✅ | State-restricted expansion, names, poles. |
-| Religions | ✅ | Folk + organized/cult/heresy, culture/state/global expansion, names. |
-| Burgs | ✅ | Ranking, capitals/towns, population, groups, ports, production. |
-| Routes | ✅ | Capital roads, burg trails, sea routes; Urquhart graph + Dijkstra; `cells.routes`. |
-| Goods | ✅ | 71 goods from `GOODS_DATA`, distribution DSL, bonus placement. |
-| Production | 🟡 | Worker loop, demand targets/coverage, recipes, buys/sells, treasury/product. Recursive sub-plans and `minWorkersByGood` simplified. |
-| Markets | ✅ | Centres, territory expansion, stock/prices. |
-| Deals | ✅ | Burg↔market + global market↔market, distance/transport profit. |
-| Trade animation | ✅ / 🟡 | Batched route paths, 30 concurrent markers, Catmull-Rom, wagon/ship shapes. Click-for-detail pending. |
-| Render layers | ✅ | FMG layer order/parity for landmass, water/climate, biosphere, human geography, borders, overlay. |
-| Labels | ✅ | State labels curved; burg/country labels; discrete pole of inaccessibility. |
-| Editing: rename/recolor | ✅ | Info tab; triggers full GPU-state rebuild. |
-| Undo/redo | ✅ | Snapshot-based, 20 steps, `Ctrl+Z`/`Ctrl+Y` + Tools buttons. |
-| Terrain brush | ❌ | Phase 6. Requires grid/pack regeneration + mesh rebuild. |
-| Manual border editing | ❌ | Phase 6. |
-| River editor | ❌ | Phase 6. |
-| Coats of arms / emblems | ❌ | Armoria-style subsystem not started. |
-| Military / diplomacy | ❌ | Models kept opaque; no generation/render. |
-| Full JSON export | ❌ | Import only; `.vorn` + PNG/SVG export available. |
+| Rivers | ✅ | Native hydrology (`DrainResult` flow order, lake outlets, tributaries) + FMG `offset` width parity + point-by-point `+River` creator. |
+| Cultures | ✅ | Seeded expansion, types, names from 43 namebases, canvas paint brush & overview editor. |
+| States | ✅ | Capital-based expansion, colours, neighbours, names/forms, sales tax, merge states, canvas border brush. |
+| Provinces | ✅ | State-restricted expansion, names, poles, canvas paint brush & overview editor. |
+| Religions | ✅ | Folk + organized/cult/heresy, route-aware expansion cost (`cells.routes`), canvas paint brush. |
+| Burgs | ✅ | Ranking, capitals/towns, population, groups, ports, MFCG flags, clean circle/anchor icons & centered haloed labels. |
+| Routes | ✅ | Capital roads, burg trails, sea routes; Urquhart graph + Dijkstra; `cells.routes`; point-by-point `+Route` creator. |
+| Goods | ✅ | 71 goods from `GOODS_DATA`, distribution DSL, bonus placement, zoom-gated `#goodsBurgs` plates. |
+| Production | 🟡 | Worker loop, demand targets/coverage, recipes, buys/sells, treasury/product, Production & Chains overviews. Recursive sub-plans simplified. |
+| Markets | ✅ | Centres, territory expansion, stock/prices, Compare Market Prices overview. |
+| Deals | ✅ | Burg↔market + global market↔market, distance/transport profit, Deals overview. |
+| Trade animation | ✅ | Batched route paths, 30 concurrent markers, Catmull-Rom, wagon/ship shapes, right-click Trade Shipment Details. |
+| Render layers | ✅ | FMG layer order/parity, incremental GPU `DirtyFlags` updates for brushes, outward-only water gaps, rounded border joins. |
+| Labels | ✅ | Curved state labels; centered haloed burg labels; discrete pole of inaccessibility. |
+| Editing & Overviews | ✅ | 25+ floating overviews/editors, World Configurator, Elevation Profile, Temperature Graph, Submap/Transform. |
+| Undo/redo | ✅ | Snapshot-based, 20 steps, `Ctrl+Z`/`Ctrl+Y` + Top Bar buttons (works for both incremental and structural edits). |
+| Terrain brush & `reGraph` | ✅ | Raise/Lower/Smooth/Flatten brushes, 10 FMG procedural stamps, 14 templates, real `reGraph` (*Keep Countries* / *Regenerate All*). |
+| Manual border & region brushes | ✅ | Live radius cursor brushes for State, Culture, Religion, Province, Biome, and Zone layers. |
+| River / Route / Ruler creators | ✅ | Interactive point-by-point canvas creators with live polyline preview and distance in km. |
+| Native OS file dialogs & Start Sheet | ✅ | `rfd` (`xdg-portal`) for Open/Save As/Export; zero-arg startup opens Start Sheet over showcase world. |
+| Coats of arms / emblems | ❌ | Part B (deferred). |
+| Military / diplomacy | ❌ | Part B (deferred; read-only Diplomacy overview available). |
+| Full JSON export | ❌ | Part B (deferred; `.vorn` + PNG/SVG export available). |
 
 Legend: ✅ done · 🟡 functional but with known simplifications · ❌ missing.
 
@@ -99,10 +97,10 @@ editing placeholders; right-click the map to inspect/select an entity.
 |---|---|---|
 | Formatting | `cargo fmt --all -- --check` | ✅ |
 | Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic` | ✅ |
-| Tests | `cargo test --workspace --locked` | ✅ 193 passed, 0 failed |
+| Tests | `cargo test --workspace --locked` | ✅ all passing |
 | Templates | all 14 generate valid worlds with routes/markets | ✅ |
 | Import parity | `Sorvik` handshake / cross-consistency | ✅ |
-| CI | fmt + clippy + test + audit + deny + gitleaks | configured |
+| CI | fmt + audit + deny + gitleaks + clippy + test (with Cargo cache) | ✅ green on `main` |
 
 Representative output at 10 000 cells:
 

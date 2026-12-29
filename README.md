@@ -8,29 +8,21 @@ Voronia is a from-scratch reimplementation of the procedural pipeline behind [Az
 
 ## Status
 
-Development version: **0.3.0**. See [`CHANGELOG.md`](CHANGELOG.md). The master plan — roadmap, data model, architectural decisions — lives in [`docs/plans/master-plan.md`](docs/plans/master-plan.md).
+Development version: **0.5.0**. See [`CHANGELOG.md`](CHANGELOG.md). The master plan — roadmap, data model, architectural decisions — lives in [`docs/plans/master-plan.md`](docs/plans/master-plan.md).
 
-**Completed phases** (roadmap §22):
+**Completed milestones** (roadmap §22):
 
-- **Phase 0 — Research & groundwork**: the full investigation of Azgaar's source (PRNG, Delaunay/Voronoi, grid→pack repacking, `.map` format, generation pipeline) lives in [`docs/phases/phase-0-research.md`](docs/phases/phase-0-research.md).
-- **Phase 1 — Geometry regeneration + data parser**: bit-exact port of Azgaar's grid + Voronoi + repacking to Rust, plus the legacy `.map` parser → World Data Model. Validated handshake against a real Azgaar 1.138.0 map (`Sorvik`, committed as test fixture).
-- **Phase 2 — Minimal GPU viewer**: winit + wgpu window, grid mesh, pan/zoom.
-- **Phase 3 — Full render layers**: biomes, relief, rivers, states, burgs, labels, water gap, GPU text.
-- **Phase 4 — `.vorn` format**: native binary serialization (bincode v1, versioned header) + autosave.
-- **Phase 5 — Editing UI**: egui interface, layer toggles, entity inspector, basic attribute editing (rename, recolor), PNG/SVG export.
-
-**Current stage** — **Phase 7 (native procedural generation) largely complete**, tracked in detail in [`docs/phases/phase-7.md`](docs/phases/phase-7.md) and [`docs/plans/human-geography-parity.md`](docs/plans/human-geography-parity.md):
-
-- **Native generation from scratch** — `vor --generate` (or the GUI **New** button) produces a complete world: heightmap with Azgaar's 14 templates, features, temperature, precipitation, biomes, rivers, cultures, states, provinces, religions, burgs, names, routes, goods, markets, production and trade deals. Same seed → same world.
-- **Economy** — 71-good catalog, market territories with FMG costs, worker-loop production with demand coverage and treasury, burg↔market and global deals.
-- **Routes** — Urquhart connection graph, land/water Dijkstra, river navigation, sea routes and `cells.routes`.
-- **Trade animation** — deal batches over the route graph, 30 concurrent wagon/ship markers with Catmull-Rom motion.
-- **Rendering** — full FMG layer parity (landmass, water & climate, biosphere, human geography, borders, overlay), curved state labels, stencil landmask, bit-exact coastlines.
-- **Editing foundation** — entity rename/recolor with full mesh refresh, snapshot undo/redo (`Ctrl+Z`/`Ctrl+Y`).
+- **Phases 0–5**: Azgaar source research, bit-exact grid/Voronoi/`reGraph` regeneration (`Sorvik` 1.138.0 fixture), winit + wgpu viewer, full FMG layer rendering, `.vorn` binary format + autosave, PNG/SVG export.
+- **Phase 6 — Interactive editing & FMG tools**:
+  - **25+ floating overviews & editors** organized in `Tools`: States (with merge), Provinces, Cultures, Religions, Burgs (full MFCG flags), Diplomacy, Rivers, Biomes, Lakes, Routes, Goods, Markets, Production, Trade Deals, Compare Prices, Production Chains, Trade Shipment Details (right-click animated markers), Heightmap Editor (10 procedural stamps + 14 templates + real `reGraph` in *Keep Countries* / *Regenerate All* modes), Markers, Notes, Zones, Namesbases (live Markov generator), Charts, Minimap, Elevation Profile, Temperature Graph, World Configurator (latitude/winds/precipitation + live climate/biome recalculation), and Submap/Transform.
+  - **Multi-layer canvas brushes & creators** (`Shift + Click`): Raise/Lower/Smooth/Flatten terrain, State/Culture/Religion/Province/Biome/Zone paint brushes with live radius ring, point-by-point `+River`, `+Route`, and `Ruler` with live polyline preview.
+  - **Incremental GPU layer updates (`DirtyFlags`)**: canvas brush strokes update only affected GPU buffers in place without tearing down the renderer, with 20-step snapshot undo/redo (`Ctrl+Z`/`Ctrl+Y`).
+  - **Workbench UI & native OS dialogs**: collapsible inspector drawer, top command bar, no-argument startup with a two-column Start Sheet, and native file pickers (`rfd` / `xdg-portal`) for Open, Save As, and Export.
+- **Phase 7 — Native procedural generation**: `vor --generate` (or the GUI **New** / Start Sheet) builds complete deterministic worlds from a seed — heightmap (14 templates), features, climate, biomes, hydrology, cultures, states, provinces, religions, burgs, 43 namebases, routes (Urquhart + Dijkstra), 71 goods, markets, production, and animated trade deals.
 
 See [`docs/state.md`](docs/state.md) for the complete feature matrix and known gaps, and [`docs/architecture.md`](docs/architecture.md) for the code map.
 
-**Still to do**: advanced editing (terrain brush, manual borders, river editor), coats of arms, military/diplomacy, full JSON export, and fine parity work on river visuals and the production planner.
+**Next up (Part B / v1.0.0)**: Coats of Arms / Emblems generator, interactive Military & Diplomacy simulation, Full JSON export compatible with Azgaar, and desktop packaging (AppImage/Flatpak).
 
 ## Why
 
@@ -47,10 +39,16 @@ Requires a Rust toolchain (stable). The workspace builds with a single command:
 cargo build --workspace
 ```
 
-Run the desktop viewer, passing any Azgaar `.map` file (a reference one is committed as a test fixture):
+Run the desktop app directly (opens the Start Sheet over a generated showcase world — no `.map` required):
 
 ```sh
-cargo run -p vor-cli -- crates/vor-import/tests/reference/Sorvik-2026-07-24-23-39.map
+cargo run --release -p vor-cli
+```
+
+Or open an existing Azgaar `.map` / Voronia `.vorn` file directly:
+
+```sh
+cargo run --release -p vor-cli -- crates/vor-import/tests/reference/Sorvik-2026-07-24-23-39.map
 ```
 
 Generate a brand-new world natively (no `.map` needed) and open it:
@@ -98,7 +96,7 @@ Hard rule: `vor-render` never depends on `vor-import`, and nothing depends upwar
 
 ## Tech stack
 
-Rust · wgpu · winit · egui · glam · lyon · glyphon · noise · petgraph · rand + rand_pcg · serde · bincode · rayon · tracing · anyhow/thiserror. The Delaunay/Voronoi geometry is a bit-exact port of `delaunator@5.1.0` and Azgaar's `Voronoi` class, not the upstream crates (bit-exactness requires an exact replica — see `docs/phases/phase-0-research.md`).
+Rust · wgpu · winit · egui · glam · lyon · glyphon · rfd (`xdg-portal`) · rand + rand_pcg · serde · bincode · flate2 · image · tracing · anyhow/thiserror. The Delaunay/Voronoi geometry is a bit-exact port of `delaunator@5.1.0` and Azgaar's `Voronoi` class, not the upstream crates (bit-exactness requires an exact replica — see `docs/phases/phase-0-research.md`).
 
 ## Compatibility with Azgaar
 

@@ -367,6 +367,7 @@ struct State {
     show_load_modal: bool,
     show_new_modal: bool,
     show_welcome_modal: bool,
+    show_sidebar: bool,
     /// "New Map" dialog fields + pending generation request.
     new_map_form: ui::NewMapForm,
     pending_new_map: Option<worldgen::NewMapRequest>,
@@ -1245,6 +1246,7 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         show_load_modal: false,
         show_new_modal: false,
         show_welcome_modal: cfg.show_welcome,
+        show_sidebar: true,
         new_map_form: ui::NewMapForm::default(),
         pending_new_map: None,
         pending_load_path: None,
@@ -1471,8 +1473,6 @@ impl State {
         }
 
         let map_path = self.map_path.clone();
-        let camera_center = self.camera.center;
-        let camera_extent_y = self.camera.extent_y;
         let cursor_screen = self.cursor_screen;
         let surface_size = [
             self.window.inner_size().width as f32,
@@ -1615,6 +1615,7 @@ impl State {
         let show_load = &mut self.show_load_modal;
         let show_new = &mut self.show_new_modal;
         let show_welcome = &mut self.show_welcome_modal;
+        let show_sidebar = &mut self.show_sidebar;
         let new_map_form = &mut self.new_map_form;
         let pending_new_map = &mut self.pending_new_map;
         let pending_load_path = &mut self.pending_load_path;
@@ -1754,104 +1755,114 @@ impl State {
                 );
             }
 
-            // TopBar
+            // Top workbench command bar
+            let map_label = map_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Untitled");
             egui::TopBottomPanel::top("vor-title").show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(format!("Voronia -- {}", map_path.display()));
+                    ui.toggle_value(show_sidebar, "Panel");
+                    ui.separator();
+                    ui.strong("Voronia");
+                    ui.label(map_label);
+                    ui.separator();
+                    if ui.button("New").clicked() {
+                        *show_new = true;
+                    }
+                    if ui.button("Open").clicked() {
+                        *show_load = true;
+                    }
+                    if ui.button("Save").clicked() {
+                        *show_save = true;
+                    }
+                    if ui.button("Export").clicked() {
+                        *show_export = true;
+                    }
+                    ui.separator();
+                    if ui.button("Undo").clicked() {
+                        *undo_requested = true;
+                    }
+                    if ui.button("Redo").clicked() {
+                        *redo_requested = true;
+                    }
+                    if ui.button("Fit").clicked() {
+                        camera.frame_bounds(mesh_bounds_min, mesh_bounds_max);
+                        camera.set_viewport(surface_size[0] as u32, surface_size[1] as u32);
+                    }
+                    ui.toggle_value(&mut overviews.show_minimap, "Minimap");
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(format!("FPS: {fps:.1}"));
-                        ui.label(format!("zoom: {camera_extent_y:.0}"));
+                        ui.small(format!("{fps:.0} fps"));
+                        ui.separator();
+                        ui.small(format!("({:.0}, {:.0})", world_cursor[0], world_cursor[1]));
                     });
                 });
             });
 
-            // SidePanel with tabs
-            egui::SidePanel::left("vor-panel")
-                .resizable(false)
-                .default_width(PANEL_WIDTH)
-                .show(ctx, |ui| {
-                    // --- Tab bar ---
-                    ui.horizontal(|ui| {
-                        for tab in &ui::TabId::ALL {
-                            let selected = *active_tab == *tab;
-                            if ui.selectable_label(selected, tab.label()).clicked() {
-                                *active_tab = *tab;
+            // Collapsible left inspector drawer
+            if *show_sidebar {
+                egui::SidePanel::left("vor-panel")
+                    .resizable(false)
+                    .default_width(PANEL_WIDTH)
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            for tab in &ui::TabId::ALL {
+                                let selected = *active_tab == *tab;
+                                if ui.selectable_label(selected, tab.label()).clicked() {
+                                    *active_tab = *tab;
+                                }
                             }
-                        }
+                        });
+                        ui.separator();
+
+                        egui::ScrollArea::vertical().show(ui, |ui| match *active_tab {
+                            ui::TabId::Layers => ui::layers_tab(ui, layer_flags),
+                            ui::TabId::Info => {
+                                ui::info_tab(ui, picked_cell, world, edit_buffer, dirty)
+                            }
+                            ui::TabId::Tools => ui::tools_tab(
+                                ui,
+                                ui::ToolsContext {
+                                    world,
+                                    dirty,
+                                    tool_state,
+                                    overviews,
+                                    edit_buffer,
+                                    active_tab,
+                                    picked_cell,
+                                    layer_flags,
+                                    camera,
+                                    mesh_bounds: (mesh_bounds_min, mesh_bounds_max),
+                                },
+                            ),
+                            ui::TabId::Options => ui::options_tab(ui, world, dirty),
+                            ui::TabId::Style => ui::style_tab(
+                                ui,
+                                crate::ui::style::StyleState {
+                                    texture_name,
+                                    texture_shift,
+                                    temp_unit,
+                                    heightmap_scheme,
+                                    heightmap_terracing,
+                                    heightmap_skip,
+                                    heightmap_relax,
+                                    heightmap_curved,
+                                    grid_pattern,
+                                    grid_scale,
+                                    grid_dx,
+                                    grid_dy,
+                                    relief_density,
+                                    relief_size,
+                                    relief_set,
+                                    biomes_opacity,
+                                    dirty: style_dirty,
+                                },
+                            ),
+                            ui::TabId::About => ui::about_tab(ui),
+                        });
                     });
-                    ui.separator();
-
-                    // --- Tab content ---
-                    match *active_tab {
-                        ui::TabId::Layers => ui::layers_tab(ui, layer_flags),
-                        ui::TabId::Info => ui::info_tab(ui, picked_cell, world, edit_buffer, dirty),
-                        ui::TabId::Tools => ui::tools_tab(
-                            ui,
-                            ui::ToolsContext {
-                                world,
-                                dirty,
-                                undo_requested,
-                                redo_requested,
-                                tool_state,
-                                overviews,
-                                edit_buffer,
-                                active_tab,
-                                picked_cell,
-                                layer_flags,
-                                camera,
-                                mesh_bounds: (mesh_bounds_min, mesh_bounds_max),
-                            },
-                        ),
-                        ui::TabId::Options => ui::options_tab(ui, world, dirty),
-                        ui::TabId::Style => ui::style_tab(
-                            ui,
-                            crate::ui::style::StyleState {
-                                texture_name,
-                                texture_shift,
-                                temp_unit,
-                                heightmap_scheme,
-                                heightmap_terracing,
-                                heightmap_skip,
-                                heightmap_relax,
-                                heightmap_curved,
-                                grid_pattern,
-                                grid_scale,
-                                grid_dx,
-                                grid_dy,
-                                relief_density,
-                                relief_size,
-                                relief_set,
-                                biomes_opacity,
-                                dirty: style_dirty,
-                            },
-                        ),
-                        ui::TabId::About => ui::about_tab(ui),
-                    }
-
-                    // --- Debug info ---
-                    ui.separator();
-                    ui.label(format!(
-                        "center: ({:.0}, {:.0})",
-                        camera_center[0], camera_center[1]
-                    ));
-                    ui.label(format!(
-                        "cursor: ({:.0}, {:.0})",
-                        world_cursor[0], world_cursor[1]
-                    ));
-
-                    // --- Sticky footer ---
-                    ui::footer_bar(
-                        ui,
-                        show_export,
-                        show_save,
-                        show_load,
-                        show_new,
-                        camera,
-                        mesh_bounds_min,
-                        mesh_bounds_max,
-                        &surface_size,
-                    );
-                });
+            }
 
             // --- Floating FMG Overview Windows ---
             let mut oc = ui::OverviewsContext {
@@ -1919,13 +1930,13 @@ impl State {
                 match welcome_action {
                     ui::WelcomeAction::OpenFile(path) => *pending_load_path = Some(path),
                     ui::WelcomeAction::OpenNewMapDialog => *show_new = true,
-                    ui::WelcomeAction::QuickRandomWorld => {
+                    ui::WelcomeAction::GenerateTemplate(template) => {
                         *pending_new_map = Some(worldgen::NewMapRequest {
                             seed: String::new(),
                             width: 1000,
                             height: 700,
                             cells: 8000,
-                            template: None,
+                            template,
                         });
                     }
                     ui::WelcomeAction::ExploreCurrent => {}

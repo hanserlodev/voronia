@@ -69,8 +69,6 @@ impl Default for ToolState {
 pub struct ToolsContext<'a> {
     pub world: &'a mut World,
     pub dirty: &'a mut bool,
-    pub undo_requested: &'a mut bool,
-    pub redo_requested: &'a mut bool,
     pub tool_state: &'a mut ToolState,
     pub overviews: &'a mut OverviewsState,
     pub edit_buffer: &'a mut EditBuffer,
@@ -82,47 +80,60 @@ pub struct ToolsContext<'a> {
 }
 
 pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
-    ui.heading("Overviews");
-    ui.horizontal_wrapped(|ui| {
-        ui.toggle_value(&mut ctx.overviews.show_states, "States");
-        ui.toggle_value(&mut ctx.overviews.show_provinces, "Provinces");
-        ui.toggle_value(&mut ctx.overviews.show_cultures, "Cultures");
-        ui.toggle_value(&mut ctx.overviews.show_religions, "Religions");
-        ui.toggle_value(&mut ctx.overviews.show_burgs, "Burgs");
-        ui.toggle_value(&mut ctx.overviews.show_diplomacy, "Diplomacy");
-        ui.toggle_value(&mut ctx.overviews.show_rivers, "Rivers");
-        ui.toggle_value(&mut ctx.overviews.show_biomes, "Biomes");
-        ui.toggle_value(&mut ctx.overviews.show_lakes, "Lakes");
-        ui.toggle_value(&mut ctx.overviews.show_routes, "Routes");
-        ui.toggle_value(&mut ctx.overviews.show_goods, "Goods");
-        ui.toggle_value(&mut ctx.overviews.show_markets, "Markets");
-        ui.toggle_value(&mut ctx.overviews.show_deals, "Deals");
-        ui.toggle_value(&mut ctx.overviews.show_production, "Production");
-        ui.toggle_value(&mut ctx.overviews.show_compare_prices, "Prices");
-        ui.toggle_value(&mut ctx.overviews.show_production_chains, "Chains");
-        ui.toggle_value(&mut ctx.overviews.show_heightmap_editor, "Heightmap");
-        ui.toggle_value(&mut ctx.overviews.show_markers, "Markers");
-        ui.toggle_value(&mut ctx.overviews.show_notes, "Notes");
-        ui.toggle_value(&mut ctx.overviews.show_zones, "Zones");
-        ui.toggle_value(&mut ctx.overviews.show_namesbases, "Names");
-        ui.toggle_value(&mut ctx.overviews.show_charts, "Charts");
-        ui.toggle_value(&mut ctx.overviews.show_minimap, "Minimap");
-        ui.toggle_value(&mut ctx.overviews.show_elevation_profile, "Elevation");
-        ui.toggle_value(&mut ctx.overviews.show_temperature_graph, "Temp Graph");
-        ui.toggle_value(&mut ctx.overviews.show_world_config, "World Config");
-        ui.toggle_value(&mut ctx.overviews.show_transform, "Transform");
-    });
+    egui::CollapsingHeader::new("Atlas & Geography")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.toggle_value(&mut ctx.overviews.show_heightmap_editor, "Heightmap");
+                ui.toggle_value(&mut ctx.overviews.show_biomes, "Biomes");
+                ui.toggle_value(&mut ctx.overviews.show_rivers, "Rivers");
+                ui.toggle_value(&mut ctx.overviews.show_lakes, "Lakes");
+                ui.toggle_value(&mut ctx.overviews.show_routes, "Routes");
+                ui.toggle_value(&mut ctx.overviews.show_world_config, "Climate");
+                ui.toggle_value(&mut ctx.overviews.show_transform, "Transform");
+            });
+        });
 
-    ui.separator();
-    ui.heading("History");
-    ui.horizontal(|ui| {
-        if ui.button("Undo (Ctrl+Z)").clicked() {
-            *ctx.undo_requested = true;
-        }
-        if ui.button("Redo (Ctrl+Y)").clicked() {
-            *ctx.redo_requested = true;
-        }
-    });
+    egui::CollapsingHeader::new("Realm & Society")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.toggle_value(&mut ctx.overviews.show_states, "States");
+                ui.toggle_value(&mut ctx.overviews.show_provinces, "Provinces");
+                ui.toggle_value(&mut ctx.overviews.show_cultures, "Cultures");
+                ui.toggle_value(&mut ctx.overviews.show_religions, "Religions");
+                ui.toggle_value(&mut ctx.overviews.show_burgs, "Burgs");
+                ui.toggle_value(&mut ctx.overviews.show_diplomacy, "Diplomacy");
+                ui.toggle_value(&mut ctx.overviews.show_namesbases, "Names");
+            });
+        });
+
+    egui::CollapsingHeader::new("Economy & Trade")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.toggle_value(&mut ctx.overviews.show_goods, "Goods");
+                ui.toggle_value(&mut ctx.overviews.show_markets, "Markets");
+                ui.toggle_value(&mut ctx.overviews.show_production, "Production");
+                ui.toggle_value(&mut ctx.overviews.show_deals, "Deals");
+                ui.toggle_value(&mut ctx.overviews.show_compare_prices, "Prices");
+                ui.toggle_value(&mut ctx.overviews.show_production_chains, "Chains");
+            });
+        });
+
+    egui::CollapsingHeader::new("Annotations & Analysis")
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.toggle_value(&mut ctx.overviews.show_markers, "Markers");
+                ui.toggle_value(&mut ctx.overviews.show_notes, "Notes");
+                ui.toggle_value(&mut ctx.overviews.show_zones, "Zones");
+                ui.toggle_value(&mut ctx.overviews.show_charts, "Charts");
+                ui.toggle_value(&mut ctx.overviews.show_elevation_profile, "Elevation");
+                ui.toggle_value(&mut ctx.overviews.show_temperature_graph, "Temp Graph");
+                ui.toggle_value(&mut ctx.overviews.show_minimap, "Minimap");
+            });
+        });
 
     ui.separator();
     ui.heading("Brushes & Creators (Shift + Left Click)");

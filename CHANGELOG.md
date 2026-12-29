@@ -4,6 +4,20 @@ Todas las versiones notables de Voronia se documentan en este archivo. El format
 
 ## [Unreleased]
 
+### Added
+
+- **Reconstrucción real `reGraph` desde Heightmap** (Bloque 7): estampas procedurales FMG (`+ Hill`, `+ Pit`, `+ Range`, `+ Trough`, `+ Strait`, `Mask Edges`, `Invert X`), selector de las 14 plantillas y reconstrucción de costas en modo *Keep Countries* o *Regenerate All*.
+- **Pinceles multicapa y creadores interactivos** (Bloque 8): pinceles de lienzo para `Culture`, `Religion`, `Province`, `Biome` y `Zone`; creadores punto a punto con vista previa para `+River`, `+Route` (`Road`/`Trail`/`Sea`) y `Ruler` (distancia en km); fusión de estados (`Merge States`) y alta de zonas (`+ Add Zone`).
+- **Economía avanzada y religión consciente de rutas** (Bloque 9): ventanas `Compare Market Prices`, `Production Chains` y `Trade Shipment Details` (clic derecho sobre envíos animados en capa `trade`); expansión religiosa con costo reducido sobre `cells.routes`.
+- **Herramientas secundarias y diálogos nativos** (Bloque 10): `Elevation Profile`, `Temperature Graph`, `World Configurator` (latitud, vientos y precipitación con recálculo en vivo de clima y biomas), `Submap / Transform` y diálogos nativos del SO (`rfd 0.18` con `xdg-portal`) para abrir `.map`/`.vorn`, guardar como y exportar PNG/SVG.
+- **Actualizaciones incrementales de GPU (`DirtyFlags`)** (Bloque 11): los pinceles sobre el lienzo actualizan solo los buffers GPU afectados in-place (`layer_sync.rs`), sin recrear el `Renderer`; cargadores de assets extraídos a `assets.rs`.
+- **Mesa de trabajo cartográfica y arranque sin argumentos**: barra superior de comandos (`New`, `Open`, `Save`, `Export`, `Undo`, `Redo`, `Fit`, `Minimap`, `Panel` colapsable), pestaña `Tools` agrupada por categorías, tema marítimo pizarra/azul Prusia y hoja de inicio de dos columnas al abrir `vor` sin archivo.
+
+### Fixed
+
+- **Pulido cartográfico en zoom**: iconos de burgs con bordes proporcionales en anillo suave de 24 segmentos y punto central en capitales, anclas de puerto proporcionadas debajo del marcador, etiquetas de burgs centradas arriba del icono con halo blanco, `water_gap` extruido únicamente hacia el agua y uniones redondeadas en fronteras.
+- **CI/CD en verde**: actualizados `serde_json` (`1.0.157`), `rustix` (`1.1.7`), `serde` (`1.0.230`) y `rfd` (`0.18.0`), añadido `deny.toml`, caché de Cargo (`Swatinem/rust-cache@v2`), `taiki-e/install-action@v2` para `cargo-audit`/`cargo-deny` y 3 lints de Clippy 1.97 en `vor-sim`.
+
 ## [0.5.0] - 2026-12-27
 
 Paridad completa de ventanas, editores y vistas generales de Azgaar FMG + pulido visual y de UX.
