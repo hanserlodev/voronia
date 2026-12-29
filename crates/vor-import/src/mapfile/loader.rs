@@ -100,11 +100,13 @@ impl Loader {
             parse_grid_cells(raw.get(7), raw.get(8), raw.get(9), raw.get(10), raw.get(11));
         let n_cells = grid_cells.height.len();
 
+        let mut used_slot6_fallback = false;
         let (mut grid_pts, mut grid_bnd, mut grid_spacing, mut voronoi) =
             if placed.points.len() == n_cells {
                 let (v, sp) = build_from_grid(&placed.points, &placed.boundary, placed.spacing);
                 (placed.points.clone(), placed.boundary.clone(), sp, v)
             } else if grid_general.points.len() == n_cells && !grid_general.boundary.is_empty() {
+                used_slot6_fallback = true;
                 let pts: Vec<[f64; 2]> = grid_general
                     .points
                     .iter()
@@ -192,6 +194,7 @@ impl Loader {
                 sp2,
             );
             if pack2.points.len() == expected_from_file {
+                used_slot6_fallback = true;
                 grid_pts = pts;
                 grid_bnd = bnd;
                 grid_spacing = sp2;
@@ -200,7 +203,6 @@ impl Loader {
                 new_points_f64 = new_pts2;
             }
         }
-        let _ = (&grid_pts, &grid_bnd, grid_spacing);
         // The expected length is pack.points.len() (per `re_graph`).
         let expected = pack.points.len();
         // Tracks mismatches; we emit a single aggregated error if lengths differ.
@@ -284,18 +286,16 @@ impl Loader {
         // (derivable), only serialized attributes. We keep points/boundary/cells/vertices.
         let grid = Grid {
             cells_desired: grid_general.cells_desired(),
-            spacing: placed.spacing as f32,
+            spacing: grid_spacing as f32,
             cells_x: placed.cells_x,
             cells_y: placed.cells_y,
             width: header.graph_width as f32,
             height: header.graph_height as f32,
-            points: placed
-                .points
+            points: grid_pts
                 .iter()
                 .map(|p| [p[0] as f32, p[1] as f32])
                 .collect(),
-            boundary: placed
-                .boundary
+            boundary: grid_bnd
                 .iter()
                 .map(|p| [p[0] as f32, p[1] as f32])
                 .collect(),
@@ -342,6 +342,11 @@ impl Loader {
 
         // --- features go into the pack ---
         pack.features = features;
+        if used_slot6_fallback
+            || has_corrupt_perimeters(&pack.features, &pack.vertices, grid_spacing as f32)
+        {
+            retrace_feature_perimeters(&mut pack);
+        }
 
         let world = World {
             header,
@@ -505,5 +510,323 @@ impl crate::mapfile::cells::GridGeneral {
         } else {
             self.cellsDesired
         }
+    }
+}
+
+/// Returns `true` if any feature's serialized `perimeter_vertices` references an
+/// out-of-bounds vertex or contains an implausibly long jump edge (which happens
+/// when a legacy `.map`'s Voronoi vertex numbering differs from the regenerated
+/// Delaunay triangulation).
+fn has_corrupt_perimeters(
+    features: &[vor_core::feature::Feature],
+    vertices: &vor_core::voronoi::VoronoiVertices,
+    spacing: f32,
+) -> bool {
+    let n_verts = vertices.positions.len();
+    let max_edge = (spacing * 12.0).max(120.0);
+    let max_edge_sq = max_edge * max_edge;
+
+    for feat in features {
+        let ring = &feat.perimeter_vertices;
+        if ring.len() < 3 {
+            continue;
+        }
+        for i in 0..ring.len() {
+            let a_idx = ring[i] as usize;
+            let b_idx = ring[(i + 1) % ring.len()] as usize;
+            if a_idx >= n_verts || b_idx >= n_verts {
+                return true;
+            }
+            let a = vertices.positions[a_idx];
+            let b = vertices.positions[b_idx];
+            let dx = a[0] - b[0];
+            let dy = a[1] - b[1];
+            if dx * dx + dy * dy > max_edge_sq {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Retraces `perimeter_vertices` for every non-ocean feature directly from the
+/// regenerated `pack` Voronoi topology, preserving feature metadata (id, kind,
+/// name, lake_group, land_group, etc.) from slot `[12]`.
+fn retrace_feature_perimeters(pack: &mut vor_core::pack::Pack) {
+    use vor_core::feature::FeatureType;
+
+    let n = pack.points.len();
+    if n == 0 || pack.features.len() <= 1 {
+        return;
+    }
+
+    // Flood-fill pack cells from each feature's `first_cell` so `pack_fids`
+    // matches `pack.features` indices 1:1.
+    let mut pack_fids = vec![0u16; n];
+    let mut stack = Vec::new();
+    for (idx, feat) in pack.features.iter().enumerate().skip(1) {
+        let fc = feat.first_cell as usize;
+        if fc >= n || pack_fids[fc] != 0 {
+            continue;
+        }
+        let expected_land = feat.is_land;
+        let cell_is_land = pack.cells.height.get(fc).copied().unwrap_or(0) >= 20;
+        if cell_is_land != expected_land {
+            continue;
+        }
+        let fid = idx as u16;
+        pack_fids[fc] = fid;
+        stack.clear();
+        stack.push(fc);
+        while let Some(cell) = stack.pop() {
+            if let Some(neighbors) = pack.cells.adjacency.get(cell) {
+                for &raw in neighbors {
+                    let nb = raw as usize;
+                    if nb < n
+                        && pack_fids[nb] == 0
+                        && (pack.cells.height.get(nb).copied().unwrap_or(0) >= 20) == expected_land
+                    {
+                        pack_fids[nb] = fid;
+                        stack.push(nb);
+                    }
+                }
+            }
+        }
+    }
+
+    // Trace each non-ocean feature's outer perimeter from its topmost boundary cell
+    // (the extremal cell is guaranteed to lie on the outer boundary, never on an
+    // interior lake hole).
+    for idx in 1..pack.features.len() {
+        let kind = pack.features[idx].kind;
+        if kind == FeatureType::Ocean {
+            continue;
+        }
+        let fid = idx as u16;
+
+        let mut start_cell: Option<usize> = None;
+        let mut best_cell_key = (f32::INFINITY, f32::INFINITY);
+        for (c, &cfid) in pack_fids.iter().enumerate() {
+            if cfid != fid {
+                continue;
+            }
+            let is_border = pack.vertices.cell_border.get(c).copied().unwrap_or(0) != 0
+                || pack.cells.adjacency.get(c).is_some_and(|ns| {
+                    ns.iter()
+                        .any(|&nb| pack_fids.get(nb as usize).copied() != Some(fid))
+                });
+            if !is_border {
+                continue;
+            }
+            let p = pack.points[c];
+            let key = (p[1], p[0]);
+            if key < best_cell_key {
+                best_cell_key = key;
+                start_cell = Some(c);
+            }
+        }
+
+        let Some(start_cell) = start_cell else {
+            pack.features[idx].perimeter_vertices.clear();
+            continue;
+        };
+
+        let starting_vertex = pack.vertices.cell_rings.get(start_cell).and_then(|ring| {
+            ring.iter()
+                .copied()
+                .filter(|&v| {
+                    pack.vertices
+                        .adjacent_cells
+                        .get(v as usize)
+                        .is_some_and(|cells| {
+                            cells
+                                .iter()
+                                .any(|&c| c < 0 || pack_fids.get(c as usize).copied() != Some(fid))
+                        })
+                })
+                .min_by(|&a, &b| {
+                    let pa = pack
+                        .vertices
+                        .positions
+                        .get(a as usize)
+                        .copied()
+                        .unwrap_or([f32::INFINITY, f32::INFINITY]);
+                    let pb = pack
+                        .vertices
+                        .positions
+                        .get(b as usize)
+                        .copied()
+                        .unwrap_or([f32::INFINITY, f32::INFINITY]);
+                    (pa[1], pa[0])
+                        .partial_cmp(&(pb[1], pb[0]))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+
+        let Some(starting_vertex) = starting_vertex else {
+            pack.features[idx].perimeter_vertices.clear();
+            continue;
+        };
+
+        let chain = connect_feature_vertices(&pack.vertices, starting_vertex, |c| {
+            pack_fids.get(c).copied() == Some(fid)
+        });
+        if chain.len() < 3 {
+            pack.features[idx].perimeter_vertices.clear();
+            continue;
+        }
+
+        let signed_area = polygon_area_signed(&chain, &pack.vertices);
+        pack.features[idx].perimeter_vertices = if kind == FeatureType::Lake && signed_area > 0.0 {
+            chain.into_iter().rev().collect()
+        } else {
+            chain
+        };
+    }
+
+    for (dst, &src) in pack.cells.feature_id.iter_mut().zip(pack_fids.iter()) {
+        if src != 0 {
+            *dst = src;
+        }
+    }
+}
+
+/// Walks the Voronoi dual boundary around cells matching `same_type` until
+/// returning to `starting_vertex`.
+fn connect_feature_vertices(
+    vertices: &vor_core::voronoi::VoronoiVertices,
+    starting_vertex: u32,
+    same_type: impl Fn(usize) -> bool,
+) -> Vec<u32> {
+    let mut chain = Vec::new();
+    let mut current = starting_vertex;
+    let max_steps = vertices.positions.len().saturating_mul(4).max(64);
+
+    while chain.len() < max_steps {
+        let previous = chain.last().copied().unwrap_or(u32::MAX);
+        chain.push(current);
+
+        let cells = vertices
+            .adjacent_cells
+            .get(current as usize)
+            .copied()
+            .unwrap_or([-1, -1, -1]);
+        let neighbors = vertices
+            .adjacent_vertices
+            .get(current as usize)
+            .copied()
+            .unwrap_or([-1, -1, -1]);
+        let c = [
+            cells[0] >= 0 && same_type(cells[0] as usize),
+            cells[1] >= 0 && same_type(cells[1] as usize),
+            cells[2] >= 0 && same_type(cells[2] as usize),
+        ];
+
+        let next = if neighbors[0] >= 0 && neighbors[0] as u32 != previous && c[0] != c[1] {
+            neighbors[0] as u32
+        } else if neighbors[1] >= 0 && neighbors[1] as u32 != previous && c[1] != c[2] {
+            neighbors[1] as u32
+        } else if neighbors[2] >= 0 && neighbors[2] as u32 != previous && c[2] != c[0] {
+            neighbors[2] as u32
+        } else {
+            break;
+        };
+
+        if next == starting_vertex {
+            break;
+        }
+        current = next;
+    }
+
+    chain
+}
+
+fn polygon_area_signed(chain: &[u32], vertices: &vor_core::voronoi::VoronoiVertices) -> f64 {
+    let n = chain.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let point = |v: u32| {
+        vertices
+            .positions
+            .get(v as usize)
+            .copied()
+            .map(|p| [p[0] as f64, p[1] as f64])
+            .unwrap_or([0.0, 0.0])
+    };
+    let mut area = 0.0;
+    let mut b = point(chain[n - 1]);
+    for &v in chain {
+        let a = b;
+        b = point(v);
+        area += a[1] * b[0] - a[0] * b[1];
+    }
+    area / 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_perimeter_detects_oob_and_long_jump() {
+        let vertices = vor_core::voronoi::VoronoiVertices {
+            positions: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [500.0, 500.0]],
+            ..Default::default()
+        };
+
+        let mut ok_feat = vor_core::feature::Feature::placeholder();
+        ok_feat.perimeter_vertices = vec![0, 1, 2];
+        assert!(!has_corrupt_perimeters(&[ok_feat], &vertices, 10.0));
+
+        let mut oob_feat = vor_core::feature::Feature::placeholder();
+        oob_feat.perimeter_vertices = vec![0, 1, 99];
+        assert!(has_corrupt_perimeters(&[oob_feat], &vertices, 10.0));
+
+        let mut jump_feat = vor_core::feature::Feature::placeholder();
+        jump_feat.perimeter_vertices = vec![0, 1, 3];
+        assert!(has_corrupt_perimeters(&[jump_feat], &vertices, 10.0));
+    }
+
+    #[test]
+    fn legacy_brample_map_has_clean_perimeters_when_present() {
+        let path = std::path::Path::new("/home/hans/Documentos/Brample 2025-12-27-00-52.map");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read legacy map");
+        let raw = crate::mapfile::raw::parse(&bytes).expect("parse raw");
+        let loaded = Loader::load(&raw).expect("load legacy map");
+        let world = loaded.world;
+
+        assert_eq!(world.pack.points.len(), 5721);
+        assert!(
+            !has_corrupt_perimeters(
+                &world.pack.features,
+                &world.pack.vertices,
+                world.grid.spacing
+            ),
+            "retraced perimeters must have zero OOB or jump edges"
+        );
+        let non_ocean = world
+            .pack
+            .features
+            .iter()
+            .skip(1)
+            .filter(|f| f.kind != vor_core::feature::FeatureType::Ocean)
+            .count();
+        let with_perim = world
+            .pack
+            .features
+            .iter()
+            .skip(1)
+            .filter(|f| {
+                f.kind != vor_core::feature::FeatureType::Ocean && f.perimeter_vertices.len() >= 3
+            })
+            .count();
+        assert_eq!(
+            with_perim, non_ocean,
+            "all non-ocean features should have valid retraced perimeters"
+        );
     }
 }
