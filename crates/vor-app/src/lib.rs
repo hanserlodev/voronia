@@ -419,6 +419,9 @@ struct State {
     state_label_paths: Vec<Vec<[f32; 2]>>,
     letter_length: f32,
     text_system: Option<vor_render::TextSystem>,
+    /// Cache key for `text_system.prepare`: avoids re-shaping glyphon buffers
+    /// when camera, viewport, and text layers have not changed.
+    last_text_key: Option<(u32, u32, [u32; 3], u8, u8)>,
 
     /// Set when an edit needs a full mesh rebuild (the app recreates the GPU
     /// state while preserving camera/layers).
@@ -1205,6 +1208,7 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         state_label_paths,
         letter_length,
         text_system,
+        last_text_key: None,
         reload_requested: false,
         undo_requested: false,
         redo_requested: false,
@@ -1272,6 +1276,18 @@ impl State {
                     if let Some(ts) = &mut self.text_system {
                         ts.resize(&self.renderer.queue, size.width, size.height);
                     }
+                    self.last_text_key = None;
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                let size = self.window.inner_size();
+                if size.width > 0 && size.height > 0 {
+                    self.renderer.resize(size.width, size.height);
+                    self.camera.set_viewport(size.width, size.height);
+                    if let Some(ts) = &mut self.text_system {
+                        ts.resize(&self.renderer.queue, size.width, size.height);
+                    }
+                    self.last_text_key = None;
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1472,12 +1488,25 @@ impl State {
                 .write_layer_vertices(self.dyn_ids.trade, &vertices);
         }
 
+        // Keep swapchain, MSAA, camera aspect, and text viewport strictly in
+        // sync with `window.inner_size()` (prevents Wayland maximize/HiDPI desync).
+        let win_px = self.window.inner_size();
+        if win_px.width > 0
+            && win_px.height > 0
+            && (win_px.width != self.renderer.surface_config.width
+                || win_px.height != self.renderer.surface_config.height)
+        {
+            self.renderer.resize(win_px.width, win_px.height);
+            self.camera.set_viewport(win_px.width, win_px.height);
+            if let Some(ts) = &mut self.text_system {
+                ts.resize(&self.renderer.queue, win_px.width, win_px.height);
+            }
+            self.last_text_key = None;
+        }
+
         let map_path = self.map_path.clone();
         let cursor_screen = self.cursor_screen;
-        let surface_size = [
-            self.window.inner_size().width as f32,
-            self.window.inner_size().height as f32,
-        ];
+        let surface_size = [win_px.width as f32, win_px.height as f32];
         let world_cursor = self.camera.screen_to_world(cursor_screen, surface_size);
         let picked_cell = self.picked_cell;
 
@@ -1697,11 +1726,12 @@ impl State {
                         ui::BrushMode::CreateRoute => egui::Color32::from_rgb(240, 180, 60),
                         _ => egui::Color32::WHITE,
                     };
+                    let logical_size = [ctx.screen_rect().width(), ctx.screen_rect().height()];
                     let screen_pts: Vec<egui::Pos2> = tool_state
                         .draft_points
                         .iter()
                         .map(|&p| {
-                            let s = camera.world_to_screen(p, surface_size);
+                            let s = camera.world_to_screen(p, logical_size);
                             egui::pos2(s[0], s[1])
                         })
                         .collect();
@@ -1711,7 +1741,9 @@ impl State {
                     ));
                 }
             } else if tool_state.brush_mode != ui::BrushMode::None {
-                let px_per_world = surface_size[1] / camera.extent_y.max(1.0);
+                let logical_h = ctx.screen_rect().height().max(1.0);
+                let ppp = ctx.pixels_per_point().max(1e-3);
+                let px_per_world = logical_h / camera.extent_y.max(1.0);
                 let r_screen = (tool_state.brush_radius * px_per_world).max(4.0);
                 let stroke_col = match tool_state.brush_mode {
                     ui::BrushMode::RaiseTerrain => egui::Color32::from_rgb(80, 220, 120),
@@ -1727,7 +1759,7 @@ impl State {
                     _ => egui::Color32::TRANSPARENT,
                 };
                 ctx.debug_painter().circle_stroke(
-                    egui::pos2(cursor_screen[0], cursor_screen[1]),
+                    egui::pos2(cursor_screen[0] / ppp, cursor_screen[1] / ppp),
                     r_screen,
                     egui::Stroke::new(1.5_f32, stroke_col),
                 );
@@ -1736,10 +1768,13 @@ impl State {
             // Cell tooltip (Azgaar-style): dynamically sized pill at bottom center.
             if let Some(text) = &hover_text {
                 let painter = ctx.debug_painter();
-                let w = (text.len() as f32 * 6.8 + 24.0).clamp(240.0, surface_size[0] - 280.0);
+                let logical_w = ctx.screen_rect().width();
+                let logical_h = ctx.screen_rect().height();
+                let w =
+                    (text.len() as f32 * 6.8 + 24.0).clamp(240.0, (logical_w - 280.0).max(240.0));
                 let h = 24.0;
-                let x = (surface_size[0] - w) * 0.5;
-                let y = surface_size[1] - 44.0;
+                let x = (logical_w - w) * 0.5;
+                let y = logical_h - 44.0;
                 let rect = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
                 painter.rect_filled(
                     rect,
@@ -1943,18 +1978,20 @@ impl State {
                 }
             }
 
-            // FMG `#scaleBar` (screen-space): white top line w2, dark bottom
-            // line offset +2, dark ticks at each fifth, 6 labels ABOVE.
+            // FMG `#scaleBar` (screen-space, logical px): white top line w2,
+            // dark bottom line offset +2, dark ticks at each fifth, 6 labels ABOVE.
             if layer_flags.scale_bar {
+                let logical_w = ctx.screen_rect().width();
+                let logical_h = ctx.screen_rect().height();
                 let (bar_w, sub_km) = vor_render::scale_bar::scale_bar_geometry(
-                    surface_size[1],
+                    logical_h,
                     camera.extent_y,
                     distance_scale,
                 );
                 let painter = ctx.debug_painter();
                 let size = 2.0_f32;
-                let x0 = surface_size[0] - 30.0 - bar_w;
-                let y0 = surface_size[1] - 40.0;
+                let x0 = logical_w - 30.0 - bar_w;
+                let y0 = logical_h - 40.0;
                 let white = egui::Color32::WHITE;
                 let dark = egui::Color32::from_rgb(0x3d, 0x3d, 0x3d);
                 painter.line_segment(
@@ -2098,173 +2135,202 @@ impl State {
             );
         }
 
-        // Screen-space text overlays (glyphon), one combined batch:
-        // graticule labels (#coordinates) + isotherm labels (#tempLabels).
-        let mut text_labels: Vec<vor_render::Label> = Vec::new();
-        let surface = [screen_size_px.width as f32, screen_size_px.height as f32];
+        // Screen-space text overlays (glyphon): only re-shape when camera,
+        // viewport size, or text-layer flags actually change.
+        let text_flags_mask = (self.layer_flags.coordinates as u8)
+            | ((self.layer_flags.temperature as u8) << 1)
+            | ((self.layer_flags.goods as u8) << 2)
+            | ((self.layer_flags.rulers as u8) << 3)
+            | ((self.layer_flags.burgs as u8) << 4)
+            | ((self.layer_flags.labels as u8) << 5);
+        let text_key = (
+            screen_size_px.width,
+            screen_size_px.height,
+            [
+                self.camera.center[0].to_bits(),
+                self.camera.center[1].to_bits(),
+                self.camera.extent_y.to_bits(),
+            ],
+            text_flags_mask,
+            self.temp_unit as u8,
+        );
+        if self.last_text_key != Some(text_key) {
+            self.last_text_key = Some(text_key);
+            let mut text_labels: Vec<vor_render::Label> = Vec::new();
+            let surface = [screen_size_px.width as f32, screen_size_px.height as f32];
 
-        // Graticule labels: font size follows the FMG formula
-        // (`desired / scale**0.8` world units). Longitude labels ride the
-        // viewport's top edge, latitude labels the left edge.
-        if self.layer_flags.coordinates {
-            let font_px = vor_render::coordinates::label_font_px(12.0, zoom_scale);
-            for gl in &self.graticule_labels {
-                let margin = 4.0;
-                let xy = if gl.is_latitude {
-                    let s = self.camera.world_to_screen([0.0, gl.world_y], surface);
-                    [margin, s[1] - font_px * 0.6]
-                } else {
-                    let s = self.camera.world_to_screen([gl.world_x, 0.0], surface);
-                    [s[0] + margin, margin]
-                };
-                // FMG labels: fill #333333.
-                text_labels.push(vor_render::Label::new(
-                    &gl.text,
-                    xy[0],
-                    xy[1],
-                    font_px,
-                    [0.2, 0.2, 0.2, 1.0],
-                ));
-            }
-        }
-
-        // FMG `#tempLabels`: font-size 8px (world units → scales with zoom),
-        // fill #000 at full opacity (overrides the group's 0.3 fill-opacity).
-        if self.layer_flags.temperature {
-            let font_px = (8.0 * zoom_scale).max(1.0);
-            for tl in &self.temp_labels {
-                let s = self.camera.world_to_screen([tl.x, tl.y], surface);
-                if s[0] < -40.0
-                    || s[1] < -40.0
-                    || s[0] > surface[0] + 40.0
-                    || s[1] > surface[1] + 40.0
-                {
-                    continue;
-                }
-                text_labels.push(vor_render::Label::new(
-                    vor_render::temperature::convert_temperature(tl.temp_c, self.temp_unit),
-                    s[0],
-                    s[1] - font_px * 0.6,
-                    font_px,
-                    [0.0, 0.0, 0.0, 1.0],
-                ));
-            }
-        }
-
-        // FMG `g#wind`: 32px direction glyphs, fill inherited #003dff.
-        if self.layer_flags.precipitation {
-            let font_px = (32.0 * zoom_scale).max(1.0);
-            for wg in &self.wind_glyphs {
-                let s = self.camera.world_to_screen([wg.x, wg.y], surface);
-                if s[0] < -60.0
-                    || s[1] < -60.0
-                    || s[0] > surface[0] + 60.0
-                    || s[1] > surface[1] + 60.0
-                {
-                    continue;
-                }
-                text_labels.push(vor_render::Label::new(
-                    wg.ch.to_string(),
-                    s[0],
-                    s[1] - font_px * 0.7,
-                    font_px,
-                    [0.0, 0.24, 1.0, 1.0], // #003dff
-                ));
-            }
-        }
-
-        // FMG `#goodsBurgs` value labels: 3.5px world units, fill #28282f.
-        // Auto-hide when zoomed out so plates do not clutter the whole map.
-        if self.layer_flags.goods && zoom_scale >= 1.5 {
-            let font_px = (3.5 * zoom_scale).max(1.0);
-            for pl in &self.goods_plate_labels {
-                let s = self.camera.world_to_screen([pl.x, pl.y], surface);
-                if s[0] < -30.0
-                    || s[1] < -30.0
-                    || s[0] > surface[0] + 30.0
-                    || s[1] > surface[1] + 30.0
-                {
-                    continue;
-                }
-                text_labels.push(vor_render::Label::new(
-                    &pl.text,
-                    s[0],
-                    s[1] - font_px * 0.5,
-                    font_px,
-                    [0.157, 0.157, 0.184, 1.0],
-                ));
-            }
-        }
-
-        // FMG `#ruler`: distance labels.
-        if self.layer_flags.rulers {
-            let font_px = (20.0 * zoom_scale).max(1.0);
-            for rl in &self.ruler_labels {
-                let s = self.camera.world_to_screen([rl.x, rl.y], surface);
-                if s[0] < -80.0
-                    || s[1] < -40.0
-                    || s[0] > surface[0] + 80.0
-                    || s[1] > surface[1] + 40.0
-                {
-                    continue;
-                }
-                text_labels.push(vor_render::Label::new(
-                    &rl.text,
-                    s[0],
-                    s[1] - font_px * 0.6,
-                    font_px,
-                    [0.24, 0.24, 0.24, 1.0], // #3d3d3d
-                ));
-            }
-        }
-
-        // FMG `#labels > #burgLabels`: horizontally centered above each burg
-        // icon (`dy` negative lifts above the marker) with a subtle light halo
-        // so labels stay legible over routes and coastlines.
-        if self.layer_flags.burgs && self.layer_flags.labels {
-            for b in &world.burgs {
-                if b.removed {
-                    continue;
-                }
-                let (desired_size, dy_em) = burg_label_style(&b.group);
-                let font_world =
-                    ((desired_size + desired_size / zoom_scale.max(1e-6)) / 2.0 * 100.0).round()
-                        / 100.0;
-                let font_px = (font_world * zoom_scale).max(1.0);
-                let s = self.camera.world_to_screen(b.position, surface);
-                if s[0] < -160.0
-                    || s[1] < -40.0
-                    || s[0] > surface[0] + 160.0
-                    || s[1] > surface[1] + 40.0
-                {
-                    continue;
-                }
-                // Center horizontally (FMG `text-anchor: middle`) and place
-                // cleanly above the burg icon (`dy_em` is negative, e.g. -0.5).
-                let est_w = b.name.chars().count() as f32 * font_px * 0.52;
-                let lx = s[0] - est_w * 0.5;
-                let ly = s[1] - font_px * (1.15 - dy_em);
-                // Crisp 4-direction subtle white halo behind dark ink.
-                let halo = [1.0, 1.0, 1.0, 0.72];
-                for [ox, oy] in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
+            // Graticule labels: font size follows the FMG formula
+            // (`desired / scale**0.8` world units). Longitude labels ride the
+            // viewport's top edge, latitude labels the left edge.
+            if self.layer_flags.coordinates {
+                let font_px = vor_render::coordinates::label_font_px(12.0, zoom_scale);
+                for gl in &self.graticule_labels {
+                    let margin = 4.0;
+                    let xy = if gl.is_latitude {
+                        let s = self.camera.world_to_screen([0.0, gl.world_y], surface);
+                        [margin, s[1] - font_px * 0.6]
+                    } else {
+                        let s = self.camera.world_to_screen([gl.world_x, 0.0], surface);
+                        [s[0] + margin, margin]
+                    };
+                    // FMG labels: fill #333333.
                     text_labels.push(vor_render::Label::new(
-                        &b.name,
-                        lx + ox,
-                        ly + oy,
+                        &gl.text,
+                        xy[0],
+                        xy[1],
                         font_px,
-                        halo,
+                        [0.2, 0.2, 0.2, 1.0],
                     ));
                 }
-                let ink = if b.is_capital || b.group == "capital" {
-                    [0.14, 0.14, 0.19, 1.0]
-                } else {
-                    [0.243, 0.243, 0.294, 1.0] // #3e3e4b
-                };
-                text_labels.push(vor_render::Label::new(&b.name, lx, ly, font_px, ink));
             }
-        }
 
-        if !text_labels.is_empty() {
+            // FMG `#tempLabels`: font-size 8px (world units → scales with zoom),
+            // fill #000 at full opacity (overrides the group's 0.3 fill-opacity).
+            if self.layer_flags.temperature {
+                let font_px = (8.0 * zoom_scale).max(1.0);
+                for tl in &self.temp_labels {
+                    let s = self.camera.world_to_screen([tl.x, tl.y], surface);
+                    if s[0] < -40.0
+                        || s[1] < -40.0
+                        || s[0] > surface[0] + 40.0
+                        || s[1] > surface[1] + 40.0
+                    {
+                        continue;
+                    }
+                    text_labels.push(vor_render::Label::new(
+                        vor_render::temperature::convert_temperature(tl.temp_c, self.temp_unit),
+                        s[0],
+                        s[1] - font_px * 0.6,
+                        font_px,
+                        [0.0, 0.0, 0.0, 1.0],
+                    ));
+                }
+            }
+
+            // FMG `g#wind`: 32px direction glyphs, fill inherited #003dff.
+            if self.layer_flags.precipitation {
+                let font_px = (32.0 * zoom_scale).max(1.0);
+                for wg in &self.wind_glyphs {
+                    let s = self.camera.world_to_screen([wg.x, wg.y], surface);
+                    if s[0] < -60.0
+                        || s[1] < -60.0
+                        || s[0] > surface[0] + 60.0
+                        || s[1] > surface[1] + 60.0
+                    {
+                        continue;
+                    }
+                    text_labels.push(vor_render::Label::new(
+                        wg.ch.to_string(),
+                        s[0],
+                        s[1] - font_px * 0.7,
+                        font_px,
+                        [0.0, 0.24, 1.0, 1.0], // #003dff
+                    ));
+                }
+            }
+
+            // FMG `#goodsBurgs` value labels: 3.5px world units, fill #28282f.
+            // Auto-hide when zoomed out so plates do not clutter the whole map.
+            if self.layer_flags.goods && zoom_scale >= 1.5 {
+                let font_px = (3.5 * zoom_scale).max(1.0);
+                for pl in &self.goods_plate_labels {
+                    let s = self.camera.world_to_screen([pl.x, pl.y], surface);
+                    if s[0] < -30.0
+                        || s[1] < -30.0
+                        || s[0] > surface[0] + 30.0
+                        || s[1] > surface[1] + 30.0
+                    {
+                        continue;
+                    }
+                    text_labels.push(vor_render::Label::new(
+                        &pl.text,
+                        s[0],
+                        s[1] - font_px * 0.5,
+                        font_px,
+                        [0.157, 0.157, 0.184, 1.0],
+                    ));
+                }
+            }
+
+            // FMG `#ruler`: distance labels.
+            if self.layer_flags.rulers {
+                let font_px = (20.0 * zoom_scale).max(1.0);
+                for rl in &self.ruler_labels {
+                    let s = self.camera.world_to_screen([rl.x, rl.y], surface);
+                    if s[0] < -80.0
+                        || s[1] < -40.0
+                        || s[0] > surface[0] + 80.0
+                        || s[1] > surface[1] + 40.0
+                    {
+                        continue;
+                    }
+                    text_labels.push(vor_render::Label::new(
+                        &rl.text,
+                        s[0],
+                        s[1] - font_px * 0.6,
+                        font_px,
+                        [0.24, 0.24, 0.24, 1.0], // #3d3d3d
+                    ));
+                }
+            }
+
+            // FMG `#labels > #burgLabels` with zoom LOD:
+            // - Far out (< 1.35×): hidden so only state names show cleanly
+            // - 1.35×+: capitals · 2.0×+: cities · 2.8×+: towns · 3.8×+: villages/other
+            if self.layer_flags.burgs && self.layer_flags.labels && zoom_scale >= 1.35 {
+                for b in &world.burgs {
+                    if b.removed {
+                        continue;
+                    }
+                    let min_zoom = match b.group.as_str() {
+                        "capital" => 1.35,
+                        "city" => 2.0,
+                        "town" => 2.8,
+                        _ => {
+                            if b.is_capital {
+                                1.35
+                            } else {
+                                3.8
+                            }
+                        }
+                    };
+                    if zoom_scale < min_zoom {
+                        continue;
+                    }
+                    let (desired_size, dy_em) = burg_label_style(&b.group);
+                    let font_world = ((desired_size + desired_size / zoom_scale.max(1e-6)) / 2.0
+                        * 100.0)
+                        .round()
+                        / 100.0;
+                    let font_px = (font_world * zoom_scale).max(1.0);
+                    let s = self.camera.world_to_screen(b.position, surface);
+                    if s[0] < -160.0
+                        || s[1] < -40.0
+                        || s[0] > surface[0] + 160.0
+                        || s[1] > surface[1] + 40.0
+                    {
+                        continue;
+                    }
+                    let est_w = b.name.chars().count() as f32 * font_px * 0.52;
+                    let lx = s[0] - est_w * 0.5;
+                    let ly = s[1] - font_px * (1.15 - dy_em);
+                    // Single crisp light shadow behind dark ink (2 buffers instead of 5).
+                    text_labels.push(vor_render::Label::new(
+                        &b.name,
+                        lx + 0.9,
+                        ly + 0.9,
+                        font_px,
+                        [1.0, 1.0, 1.0, 0.78],
+                    ));
+                    let ink = if b.is_capital || b.group == "capital" {
+                        [0.14, 0.14, 0.19, 1.0]
+                    } else {
+                        [0.243, 0.243, 0.294, 1.0] // #3e3e4b
+                    };
+                    text_labels.push(vor_render::Label::new(&b.name, lx, ly, font_px, ink));
+                }
+            }
+
             if let Some(ref mut ts) = self.text_system {
                 ts.prepare(&self.renderer.device, &self.renderer.queue, &text_labels);
             }
