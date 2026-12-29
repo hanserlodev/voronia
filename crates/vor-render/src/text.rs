@@ -212,7 +212,7 @@ impl TextSystem {
                 }
             }
         }
-        self.pending_draw = ok;
+        self.pending_draw = ok && !labels.is_empty();
     }
 
     /// Renders to the active render pass (MSAA, the same one as the map).
@@ -268,6 +268,5 @@ impl TextSystem {
 
     pub fn trim(&mut self) {
         self.atlas.trim();
-        self.pending_draw = false;
     }
 }

@@ -158,28 +158,69 @@ pub fn save_modal(
     saved_as
 }
 
-/// Load modal — opens native OS file picker for `.map` (Azgaar FMG) and `.vorn` (Voronia).
-pub fn load_modal(ctx: &egui::Context, show: &mut bool) -> Option<PathBuf> {
+/// Load modal — opens native OS file picker OR loads a typed/pasted file path
+/// for `.map` (Azgaar FMG) and `.vorn` (Voronia), showing clear status feedback.
+pub fn load_modal(
+    ctx: &egui::Context,
+    show: &mut bool,
+    path_input: &mut String,
+    status: &mut Option<(String, bool)>,
+) -> Option<PathBuf> {
     let mut picked = None;
     let mut close = false;
-    egui::Window::new("Load Map")
+    egui::Window::new("Open Map")
         .open(show)
-        .default_size([300.0, 140.0])
+        .resizable(true)
+        .default_size([400.0, 175.0])
         .show(ctx, |ui| {
             ui.label("Supported formats: Azgaar .map, Voronia .vorn");
-            ui.add_space(8.0);
-            if ui.button("Open File…").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title("Open Map")
-                    .add_filter("Maps (.map, .vorn)", &["map", "vorn"])
-                    .add_filter("Azgaar FMG (.map)", &["map"])
-                    .add_filter("Voronia (.vorn)", &["vorn"])
-                    .pick_file()
-                {
-                    picked = Some(path);
-                    close = true;
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("Browse File…").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Open Map")
+                        .add_filter("Maps (.map, .vorn)", &["map", "vorn"])
+                        .add_filter("All files", &["*"])
+                        .pick_file()
+                    {
+                        *path_input = path.display().to_string();
+                        picked = Some(path);
+                        close = true;
+                    } else {
+                        *status = Some((
+                            "No file selected (or OS file dialog unavailable — paste path below)."
+                                .to_string(),
+                            true,
+                        ));
+                    }
                 }
-            }
+            });
+            ui.add_space(6.0);
+            ui.label("Or enter file path directly:");
+            ui.horizontal(|ui| {
+                let enter = ui
+                    .add(
+                        egui::TextEdit::singleline(path_input)
+                            .desired_width(290.0)
+                            .hint_text("/path/to/world.map or .vorn"),
+                    )
+                    .lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Load").clicked() || enter {
+                    let trimmed = path_input.trim().trim_matches('"').trim_matches('\'');
+                    if trimmed.is_empty() {
+                        *status = Some(("Please enter a file path.".to_string(), true));
+                    } else {
+                        let p = PathBuf::from(trimmed);
+                        if p.exists() {
+                            picked = Some(p);
+                            close = true;
+                        } else {
+                            *status = Some((format!("File not found: {}", p.display()), true));
+                        }
+                    }
+                }
+            });
         });
     if close {
         *show = false;
@@ -360,8 +401,7 @@ pub fn welcome_modal(ctx: &egui::Context, show: &mut bool) -> Option<WelcomeActi
                     if let Some(path) = rfd::FileDialog::new()
                         .set_title("Open Map")
                         .add_filter("Maps (.map, .vorn)", &["map", "vorn"])
-                        .add_filter("Azgaar FMG (.map)", &["map"])
-                        .add_filter("Voronia (.vorn)", &["vorn"])
+                        .add_filter("All files", &["*"])
                         .pick_file()
                     {
                         action = Some(WelcomeAction::OpenFile(path));

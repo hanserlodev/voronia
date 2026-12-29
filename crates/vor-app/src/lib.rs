@@ -306,12 +306,19 @@ impl App {
         }
         match load_world_file(&path) {
             Ok(world) => {
+                let states_n = world.states.len().saturating_sub(1);
+                let burgs_n = world.burgs.len().saturating_sub(1);
                 tracing::info!(
                     "loaded map {}: {} states, {} burgs",
                     path.display(),
-                    world.states.len().saturating_sub(1),
-                    world.burgs.len().saturating_sub(1)
+                    states_n,
+                    burgs_n
                 );
+                let fname = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("map")
+                    .to_string();
                 if let Some(state) = self.state.as_mut() {
                     state.map_path = path.clone();
                     state
@@ -326,9 +333,21 @@ impl App {
                     state
                         .camera
                         .frame_bounds(state.mesh_bounds_min, state.mesh_bounds_max);
+                    state.last_text_key = None;
+                    state.status_banner = Some((
+                        format!("Loaded {fname} ({states_n} states, {burgs_n} burgs)"),
+                        false,
+                    ));
                 }
             }
-            Err(e) => tracing::error!("failed to load {}: {e}", path.display()),
+            Err(e) => {
+                let msg = format!("Failed to load {}: {e}", path.display());
+                tracing::error!("{msg}");
+                if let Some(state) = self.state.as_mut() {
+                    state.status_banner = Some((msg, true));
+                    state.window.request_redraw();
+                }
+            }
         }
     }
 }
@@ -375,6 +394,9 @@ struct State {
     new_map_form: ui::NewMapForm,
     pending_new_map: Option<worldgen::NewMapRequest>,
     pending_load_path: Option<PathBuf>,
+    load_path_input: String,
+    /// `(message, is_error)` displayed in the top status bar for user feedback.
+    status_banner: Option<(String, bool)>,
     texture_name: String,
     /// FMG `data-x`/`data-y` paper shift, world units.
     texture_shift: [f32; 2],
@@ -1263,6 +1285,8 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         new_map_form: ui::NewMapForm::default(),
         pending_new_map: None,
         pending_load_path: None,
+        load_path_input: String::new(),
+        status_banner: None,
     }
 }
 
@@ -1652,6 +1676,8 @@ impl State {
         let new_map_form = &mut self.new_map_form;
         let pending_new_map = &mut self.pending_new_map;
         let pending_load_path = &mut self.pending_load_path;
+        let load_path_input = &mut self.load_path_input;
+        let status_banner = &mut self.status_banner;
         let map_path_mut = &mut self.map_path;
         let undo_requested = &mut self.undo_requested;
         let redo_requested = &mut self.redo_requested;
@@ -1831,6 +1857,19 @@ impl State {
                     }
                     ui.toggle_value(&mut overviews.show_minimap, "Minimap");
 
+                    if let Some((msg, is_err)) = status_banner.clone() {
+                        ui.separator();
+                        let col = if is_err {
+                            egui::Color32::from_rgb(0xe0, 0x70, 0x5c)
+                        } else {
+                            egui::Color32::from_rgb(0x7d, 0xc9, 0x9b)
+                        };
+                        ui.label(egui::RichText::new(msg).small().color(col));
+                        if ui.small_button("x").clicked() {
+                            *status_banner = None;
+                        }
+                    }
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.small(format!("{fps:.0} fps"));
                         ui.separator();
@@ -1964,7 +2003,8 @@ impl State {
                 }
             }
             if *show_load {
-                if let Some(path) = ui::load_modal(ctx, show_load) {
+                if let Some(path) = ui::load_modal(ctx, show_load, load_path_input, status_banner) {
+                    *status_banner = Some((format!("Loading {}…", path.display()), false));
                     *pending_load_path = Some(path);
                 }
             }
@@ -2184,8 +2224,10 @@ impl State {
             text_flags_mask,
             self.temp_unit as u8,
         );
+        let mut text_prepared = false;
         if self.last_text_key != Some(text_key) {
             self.last_text_key = Some(text_key);
+            text_prepared = true;
             let mut text_labels: Vec<vor_render::Label> = Vec::new();
             let surface = [vw, vh];
 
@@ -2363,7 +2405,6 @@ impl State {
 
             if let Some(ref mut ts) = self.text_system {
                 ts.prepare(&self.renderer.device, &self.renderer.queue, &text_labels);
-                ts.trim();
             }
         }
 
@@ -2533,6 +2574,13 @@ impl State {
             .queue
             .submit(std::iter::once(encoder.finish()));
         surface_texture.present();
+
+        // Trim glyphon atlas AFTER rendering/submit, and only when prepared.
+        if text_prepared {
+            if let Some(ref mut ts) = self.text_system {
+                ts.trim();
+            }
+        }
 
         // ---- Texture reload (if name changed) ----
         if self.texture_name != last_texture {
