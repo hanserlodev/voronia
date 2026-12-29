@@ -72,9 +72,9 @@ pub fn apply_voronia_theme(ctx: &egui::Context) {
     let active = egui::Color32::from_rgb(0x2b, 0x52, 0x69);
     let line = egui::Color32::from_rgb(0x32, 0x3c, 0x40);
     let prussian = egui::Color32::from_rgb(0x3b, 0x7a, 0x9e);
-    let prussian_soft = egui::Color32::from_rgba_unmultiplied(0x3b, 0x7a, 0x9e, 58);
+    let prussian_fill = egui::Color32::from_rgb(0x28, 0x56, 0x72);
     let ink = egui::Color32::from_rgb(0xe4, 0xea, 0xeb);
-    let muted = egui::Color32::from_rgb(0x92, 0xa0, 0xa5);
+    let ink_soft = egui::Color32::from_rgb(0xc8, 0xd3, 0xd7);
 
     v.panel_fill = panel;
     v.window_fill = panel;
@@ -91,13 +91,13 @@ pub fn apply_voronia_theme(ctx: &egui::Context) {
     v.menu_rounding = egui::Rounding::same(3.0);
     v.override_text_color = None;
 
-    v.selection.bg_fill = prussian_soft;
-    v.selection.stroke = egui::Stroke::new(1.0_f32, prussian);
+    v.selection.bg_fill = prussian_fill;
+    v.selection.stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xf2, 0xf7, 0xf9));
     v.hyperlink_color = egui::Color32::from_rgb(0x6e, 0xb2, 0xd4);
 
     v.widgets.noninteractive.bg_fill = panel;
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, line);
-    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, muted);
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, ink_soft);
     v.widgets.noninteractive.rounding = egui::Rounding::same(2.0);
 
     v.widgets.inactive.bg_fill = control;

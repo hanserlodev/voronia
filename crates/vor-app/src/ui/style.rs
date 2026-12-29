@@ -41,9 +41,6 @@ pub fn show(ui: &mut egui::Ui, s: StyleState<'_>) {
     let prev_texture = s.texture_name.clone();
     let prev_shift = *s.texture_shift;
 
-    ui.heading("Style");
-    ui.separator();
-
     // --- Texture ---
     egui::CollapsingHeader::new("Texture")
         .default_open(true)

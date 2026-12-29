@@ -1,10 +1,7 @@
+use crate::ui::OverviewsState;
 use vor_core::entities::river::River;
 use vor_core::entities::route::{Route, RouteGroup};
 use vor_core::World;
-use vor_edit::{EditBuffer, SelectedEntity};
-use vor_render::{Camera, LayerFlags};
-
-use crate::ui::{OverviewsState, TabId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrushMode {
@@ -71,12 +68,7 @@ pub struct ToolsContext<'a> {
     pub dirty: &'a mut bool,
     pub tool_state: &'a mut ToolState,
     pub overviews: &'a mut OverviewsState,
-    pub edit_buffer: &'a mut EditBuffer,
-    pub active_tab: &'a mut TabId,
     pub picked_cell: Option<usize>,
-    pub layer_flags: &'a mut LayerFlags,
-    pub camera: &'a mut Camera,
-    pub mesh_bounds: ([f32; 2], [f32; 2]),
 }
 
 pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
@@ -494,40 +486,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
     }
 
     ui.separator();
-    ui.heading("Edit Entity");
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("First State").clicked() {
-            if let Some(s) = ctx.world.states.iter().find(|s| s.id > 0 && !s.removed) {
-                ctx.edit_buffer.selected_entity_id = Some(SelectedEntity::State(s.id));
-                ctx.edit_buffer.load_entity(ctx.world);
-                *ctx.active_tab = TabId::Info;
-            }
-        }
-        if ui.button("First Burg").clicked() {
-            if let Some(b) = ctx.world.burgs.iter().find(|b| b.id > 0 && !b.removed) {
-                ctx.edit_buffer.selected_entity_id = Some(SelectedEntity::Burg(b.id));
-                ctx.edit_buffer.load_entity(ctx.world);
-                *ctx.active_tab = TabId::Info;
-            }
-        }
-        if ui.button("First River").clicked() {
-            if let Some(r) = ctx.world.rivers.first() {
-                ctx.edit_buffer.selected_entity_id = Some(SelectedEntity::River(r.id));
-                ctx.edit_buffer.load_entity(ctx.world);
-                *ctx.active_tab = TabId::Info;
-            }
-        }
-        if ui.button("First Culture").clicked() {
-            if let Some(c) = ctx.world.cultures.iter().find(|c| c.id > 0 && !c.removed) {
-                ctx.edit_buffer.selected_entity_id = Some(SelectedEntity::Culture(c.id));
-                ctx.edit_buffer.load_entity(ctx.world);
-                *ctx.active_tab = TabId::Info;
-            }
-        }
-    });
-
-    ui.separator();
-    ui.heading("Regenerate");
+    ui.strong("Regenerate");
     ui.horizontal_wrapped(|ui| {
         if ui.button("Rivers").clicked() {
             let n = ctx.world.pack.cells.len();
@@ -602,10 +561,10 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
     });
 
     ui.separator();
-    ui.heading("Add Burg");
+    ui.strong("Add Burg");
     ui.horizontal(|ui| {
         ui.label("Name:");
-        ui.text_edit_singleline(&mut ctx.tool_state.new_burg_name);
+        ui.add(egui::TextEdit::singleline(&mut ctx.tool_state.new_burg_name).desired_width(170.0));
     });
     if let Some(cid) = ctx.picked_cell {
         if ui.button(format!("Place at Cell #{cid}")).clicked() {
@@ -626,26 +585,11 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
             }
         }
     } else {
-        ui.label("Right-click a land cell first.");
-    }
-
-    ui.separator();
-    ui.heading("Show");
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut ctx.layer_flags.cells, "Cells");
-        ui.checkbox(&mut ctx.layer_flags.grid, "Grid");
-        ui.checkbox(&mut ctx.layer_flags.coordinates, "Coords");
-        ui.checkbox(&mut ctx.layer_flags.borders_state, "Borders");
-        ui.checkbox(&mut ctx.layer_flags.burgs, "Burgs");
-        ui.checkbox(&mut ctx.layer_flags.routes, "Routes");
-    });
-    if ui.button("Reset Zoom").clicked() {
-        let (bmin, bmax) = ctx.mesh_bounds;
-        ctx.camera.frame_bounds(bmin, bmax);
+        ui.small("Right-click a land cell on the map first.");
     }
 
     if let Some(msg) = &ctx.tool_state.status_msg {
         ui.separator();
-        ui.label(msg);
+        ui.small(msg);
     }
 }

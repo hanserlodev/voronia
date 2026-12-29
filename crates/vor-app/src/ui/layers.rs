@@ -239,26 +239,28 @@ fn fields_match(a: &LayerFlags, b: &LayerFlags) -> bool {
 }
 
 pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
-    ui.heading("Layers");
-
     // Preset selector
     let current_preset = detect_preset(layer_flags);
     let preset_label = current_preset.map(|p| p.label()).unwrap_or("Custom");
     let mut sel = current_preset;
-    egui::ComboBox::from_id_salt("layer-preset")
-        .selected_text(preset_label)
-        .show_ui(ui, |ui| {
-            for p in &Preset::ALL {
-                let is_selected = current_preset == Some(*p);
-                if ui.selectable_label(is_selected, p.label()).clicked() {
-                    sel = Some(*p);
+    ui.horizontal(|ui| {
+        ui.label("Preset:");
+        egui::ComboBox::from_id_salt("layer-preset")
+            .selected_text(preset_label)
+            .width(160.0)
+            .show_ui(ui, |ui| {
+                for p in &Preset::ALL {
+                    let is_selected = current_preset == Some(*p);
+                    if ui.selectable_label(is_selected, p.label()).clicked() {
+                        sel = Some(*p);
+                    }
                 }
-            }
-            let is_custom = current_preset.is_none();
-            if ui.selectable_label(is_custom, "Custom").clicked() {
-                sel = None;
-            }
-        });
+                let is_custom = current_preset.is_none();
+                if ui.selectable_label(is_custom, "Custom").clicked() {
+                    sel = None;
+                }
+            });
+    });
     if let Some(p) = sel {
         if sel != current_preset {
             p.apply(layer_flags);
@@ -276,12 +278,20 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
         ui.strong("Landmass");
     })
     .body(|ui| {
-        checkbox(ui, layer_flags, "texture", |f| &mut f.texture);
-        checkbox(ui, layer_flags, "heightmap", |f| &mut f.heightmap);
-        checkbox(ui, layer_flags, "relief", |f| &mut f.relief);
-        checkbox(ui, layer_flags, "cells", |f| &mut f.cells);
-        checkbox(ui, layer_flags, "grid", |f| &mut f.grid);
-        checkbox(ui, layer_flags, "coordinates", |f| &mut f.coordinates);
+        egui::Grid::new("grid-layers-landmass")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                checkbox(ui, layer_flags, "Texture", |f| &mut f.texture);
+                checkbox(ui, layer_flags, "Heightmap", |f| &mut f.heightmap);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Relief", |f| &mut f.relief);
+                checkbox(ui, layer_flags, "Cells", |f| &mut f.cells);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Grid", |f| &mut f.grid);
+                checkbox(ui, layer_flags, "Coordinates", |f| &mut f.coordinates);
+                ui.end_row();
+            });
     });
 
     egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -293,11 +303,19 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
         ui.strong("Water & Climate");
     })
     .body(|ui| {
-        checkbox(ui, layer_flags, "lakes", |f| &mut f.lakes);
-        checkbox(ui, layer_flags, "rivers", |f| &mut f.rivers);
-        checkbox(ui, layer_flags, "temperature", |f| &mut f.temperature);
-        checkbox(ui, layer_flags, "precipitation", |f| &mut f.precipitation);
-        checkbox(ui, layer_flags, "ice", |f| &mut f.ice);
+        egui::Grid::new("grid-layers-water")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                checkbox(ui, layer_flags, "Lakes", |f| &mut f.lakes);
+                checkbox(ui, layer_flags, "Rivers", |f| &mut f.rivers);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Temperature", |f| &mut f.temperature);
+                checkbox(ui, layer_flags, "Precipitation", |f| &mut f.precipitation);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Ice", |f| &mut f.ice);
+                ui.end_row();
+            });
     });
 
     egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -309,9 +327,16 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
         ui.strong("Biosphere");
     })
     .body(|ui| {
-        checkbox(ui, layer_flags, "biomes", |f| &mut f.biomes);
-        checkbox(ui, layer_flags, "goods", |f| &mut f.goods);
-        checkbox(ui, layer_flags, "routes", |f| &mut f.routes);
+        egui::Grid::new("grid-layers-bio")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                checkbox(ui, layer_flags, "Biomes", |f| &mut f.biomes);
+                checkbox(ui, layer_flags, "Goods", |f| &mut f.goods);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Routes", |f| &mut f.routes);
+                ui.end_row();
+            });
     });
 
     egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -323,15 +348,25 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
         ui.strong("Human Geography");
     })
     .body(|ui| {
-        checkbox(ui, layer_flags, "states", |f| &mut f.states);
-        checkbox(ui, layer_flags, "provinces", |f| &mut f.provinces);
-        checkbox(ui, layer_flags, "zones", |f| &mut f.zones);
-        checkbox(ui, layer_flags, "cultures", |f| &mut f.cultures);
-        checkbox(ui, layer_flags, "religions", |f| &mut f.religions);
-        checkbox(ui, layer_flags, "population", |f| &mut f.population);
-        checkbox(ui, layer_flags, "burgs", |f| &mut f.burgs);
-        checkbox(ui, layer_flags, "markets", |f| &mut f.markets);
-        checkbox(ui, layer_flags, "trade", |f| &mut f.trade);
+        egui::Grid::new("grid-layers-human")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                checkbox(ui, layer_flags, "States", |f| &mut f.states);
+                checkbox(ui, layer_flags, "Provinces", |f| &mut f.provinces);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Cultures", |f| &mut f.cultures);
+                checkbox(ui, layer_flags, "Religions", |f| &mut f.religions);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Burgs", |f| &mut f.burgs);
+                checkbox(ui, layer_flags, "Population", |f| &mut f.population);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Markets", |f| &mut f.markets);
+                checkbox(ui, layer_flags, "Trade", |f| &mut f.trade);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Zones", |f| &mut f.zones);
+                ui.end_row();
+            });
     });
 
     egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -343,13 +378,16 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
         ui.strong("Borders");
     })
     .body(|ui| {
-        checkbox(ui, layer_flags, "state borders", |f| &mut f.borders_state);
-        checkbox(ui, layer_flags, "province borders", |f| {
-            &mut f.borders_province
-        });
-        checkbox(ui, layer_flags, "culture borders", |f| {
-            &mut f.borders_culture
-        });
+        egui::Grid::new("grid-layers-borders")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                checkbox(ui, layer_flags, "States", |f| &mut f.borders_state);
+                checkbox(ui, layer_flags, "Provinces", |f| &mut f.borders_province);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Cultures", |f| &mut f.borders_culture);
+                ui.end_row();
+            });
     });
 
     egui::collapsing_header::CollapsingState::load_with_default_open(
@@ -361,14 +399,19 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
         ui.strong("Overlay");
     })
     .body(|ui| {
-        checkbox(ui, layer_flags, "markers", |f| &mut f.markers);
-        // FMG "Icons" toggle == burg icons (grouped under Human Geography here).
-        checkbox(ui, layer_flags, "rulers", |f| &mut f.rulers);
-        checkbox(ui, layer_flags, "labels", |f| &mut f.labels);
-        // FMG calls the compass rose toggle "Wind Rose".
-        checkbox(ui, layer_flags, "wind rose (compass)", |f| &mut f.wind_rose);
-        checkbox(ui, layer_flags, "scale bar", |f| &mut f.scale_bar);
-        // Emblems deferred to Fase C; vignette intentionally not ported.
+        egui::Grid::new("grid-layers-overlay")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                checkbox(ui, layer_flags, "Labels", |f| &mut f.labels);
+                checkbox(ui, layer_flags, "Markers", |f| &mut f.markers);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Rulers", |f| &mut f.rulers);
+                checkbox(ui, layer_flags, "Scale bar", |f| &mut f.scale_bar);
+                ui.end_row();
+                checkbox(ui, layer_flags, "Wind rose", |f| &mut f.wind_rose);
+                ui.end_row();
+            });
     });
 }
 

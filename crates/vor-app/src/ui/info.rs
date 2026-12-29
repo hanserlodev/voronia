@@ -12,22 +12,17 @@ pub fn show(
 ) {
     let pop_rate = world.settings.population_rate;
 
+    let muted = egui::Color32::from_rgb(0x92, 0xa0, 0xa5);
     if let Some(cid) = picked_cell {
-        ui.heading(format!("Cell #{cid}"));
+        ui.strong(egui::RichText::new(format!("Cell #{cid}")).size(15.0));
         let h = world.pack.cells.height.get(cid).copied().unwrap_or(0);
         let height_m = world.settings.height_m(h);
-        ui.label(format!(
-            "Height: {height_m:.0}{} (h={h})",
-            world.settings.height_unit
-        ));
         let bi = world.pack.cells.biome.get(cid).copied().unwrap_or(0);
-        let bname = world
+        let biome_name = world
             .biomes
             .get(bi as usize)
             .map(|b| b.name.as_str())
             .unwrap_or("?");
-        ui.label(format!("Biome: {bname}"));
-
         let sid = world.pack.cells.state.get(cid).copied().unwrap_or(0);
         let sname = if sid > 0 {
             world
@@ -39,8 +34,6 @@ pub fn show(
         } else {
             "Wildlands"
         };
-        ui.label(format!("State: {sname}"));
-
         let ci = world.pack.cells.culture.get(cid).copied().unwrap_or(0);
         let cname = if ci > 0 {
             world
@@ -51,8 +44,6 @@ pub fn show(
         } else {
             "Wildlands"
         };
-        ui.label(format!("Culture: {cname}"));
-
         let pid = world.pack.cells.province.get(cid).copied().unwrap_or(0);
         let pname = if pid > 0 {
             world
@@ -64,8 +55,6 @@ pub fn show(
         } else {
             "\u{2014}"
         };
-        ui.label(format!("Province: {pname}"));
-
         let bid = world.pack.cells.burg.get(cid).copied().unwrap_or(0);
         let bname = if bid > 0 {
             world
@@ -77,8 +66,6 @@ pub fn show(
         } else {
             "\u{2014}"
         };
-        ui.label(format!("Burg: {bname}"));
-
         let rid = world.pack.cells.river.get(cid).copied().unwrap_or(0);
         let rname = if rid > 0 {
             world
@@ -90,10 +77,40 @@ pub fn show(
         } else {
             "\u{2014}"
         };
-        ui.label(format!("River: {rname}"));
-
         let pop = world.pack.cells.population.get(cid).copied().unwrap_or(0.0);
-        ui.label(format!("Population: {:.0}", pop * pop_rate));
+
+        egui::Grid::new("inspect-cell-grid")
+            .num_columns(2)
+            .spacing([12.0, 3.0])
+            .show(ui, |ui| {
+                ui.label(egui::RichText::new("Height").color(muted));
+                ui.label(format!(
+                    "{height_m:.0} {} (h={h})",
+                    world.settings.height_unit
+                ));
+                ui.end_row();
+                ui.label(egui::RichText::new("Biome").color(muted));
+                ui.label(biome_name);
+                ui.end_row();
+                ui.label(egui::RichText::new("State").color(muted));
+                ui.label(sname);
+                ui.end_row();
+                ui.label(egui::RichText::new("Culture").color(muted));
+                ui.label(cname);
+                ui.end_row();
+                ui.label(egui::RichText::new("Province").color(muted));
+                ui.label(pname);
+                ui.end_row();
+                ui.label(egui::RichText::new("Burg").color(muted));
+                ui.label(bname);
+                ui.end_row();
+                ui.label(egui::RichText::new("River").color(muted));
+                ui.label(rname);
+                ui.end_row();
+                ui.label(egui::RichText::new("Population").color(muted));
+                ui.label(format!("{:.0}", pop * pop_rate));
+                ui.end_row();
+            });
 
         ui.separator();
         if edit_buffer.selected_entity_id.is_none() {

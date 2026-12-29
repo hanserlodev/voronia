@@ -82,7 +82,7 @@ pub struct ViewerConfig {
     pub show_welcome: bool,
 }
 
-const PANEL_WIDTH: f32 = 240.0;
+const PANEL_WIDTH: f32 = 292.0;
 
 pub fn run(cfg: ViewerConfig) -> Result<(), AppError> {
     let event_loop = EventLoop::new().map_err(|e| AppError::Winit(e.to_string()))?;
@@ -1835,11 +1835,12 @@ impl State {
                 });
             });
 
-            // Collapsible left inspector drawer
+            // Collapsible & resizable left inspector drawer
             if *show_sidebar {
                 egui::SidePanel::left("vor-panel")
-                    .resizable(false)
+                    .resizable(true)
                     .default_width(PANEL_WIDTH)
+                    .width_range(268.0..=390.0)
                     .show(ctx, |ui| {
                         ui.horizontal(|ui| {
                             for tab in &ui::TabId::ALL {
@@ -1863,15 +1864,12 @@ impl State {
                                     dirty,
                                     tool_state,
                                     overviews,
-                                    edit_buffer,
-                                    active_tab,
                                     picked_cell,
-                                    layer_flags,
-                                    camera,
-                                    mesh_bounds: (mesh_bounds_min, mesh_bounds_max),
                                 },
                             ),
-                            ui::TabId::Options => ui::options_tab(ui, world, dirty),
+                            ui::TabId::Options => {
+                                ui::options_tab(ui, world, dirty, &mut overviews.show_world_config)
+                            }
                             ui::TabId::Style => ui::style_tab(
                                 ui,
                                 crate::ui::style::StyleState {
