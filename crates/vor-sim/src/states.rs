@@ -482,30 +482,25 @@ fn assign_state_colors(pack: &Pack, mut states: Vec<State>, rng: &mut Pcg64Mcg) 
     ];
     let _ = pack;
 
-    // Greedy: pick first color not used by a neighbor.
-    // Precompute neighbor color usage to avoid borrowing `states` mutably and
-    // immutably at the same time.
-    let neighbor_colors: Vec<std::collections::HashSet<String>> = states
-        .iter()
-        .map(|s| {
-            s.neighbors
-                .iter()
-                .filter_map(|&nb| states.get(nb as usize).map(|x| x.color.clone()))
-                .collect()
-        })
-        .collect();
-
-    for (idx, state) in states.iter_mut().enumerate() {
-        if state.id == 0 || state.removed || state.locked {
+    // Greedy graph coloring: pick the first palette color not already assigned
+    // to any neighbor (must query `states` dynamically as colors are assigned!).
+    for idx in 0..states.len() {
+        if states[idx].id == 0 || states[idx].removed || states[idx].locked {
             continue;
         }
-        let used = &neighbor_colors[idx];
+        let used: std::collections::HashSet<&str> = states[idx]
+            .neighbors
+            .iter()
+            .filter_map(|&nb| states.get(nb as usize))
+            .filter(|nb| !nb.color.is_empty())
+            .map(|nb| nb.color.as_str())
+            .collect();
         let chosen: String = base_colors
             .iter()
-            .find(|c| !used.contains(**c))
-            .map(|s| s.to_string())
+            .find(|&&c| !used.contains(c))
+            .map(|s| (*s).to_string())
             .unwrap_or_else(|| random_hex(rng));
-        state.color = chosen;
+        states[idx].color = chosen;
     }
 
     // Mix colors for states sharing a base color.

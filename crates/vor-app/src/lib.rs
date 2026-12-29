@@ -2292,12 +2292,11 @@ impl State {
                     view: msaa_view,
                     resolve_target: Some(&resolve_view),
                     ops: wgpu::Operations {
-                        // Neutral canvas outside the world (Azgaar shows no sea
-                        // beyond the world edge — only inside it).
+                        // Quiet deep slate outside the map bounds (matches workbench UI).
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.13,
-                            g: 0.14,
-                            b: 0.17,
+                            r: 0.015,
+                            g: 0.020,
+                            b: 0.024,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -2625,9 +2624,9 @@ pub fn run_cli() -> anyhow::Result<()> {
         info!("no map argument given; generating initial showcase world with welcome screen");
         let request = worldgen::NewMapRequest {
             seed: "voronia".to_string(),
-            width: 1000,
-            height: 700,
-            cells: 8000,
+            width: 1280,
+            height: 720,
+            cells: 9000,
             template: Some("Continents".to_string()),
         };
         let world = worldgen::generate_world(&request)?;

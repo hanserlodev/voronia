@@ -540,34 +540,66 @@ pub fn build_label_mesh(
             let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1) as f32;
             (lines, minmax(letters / longest * 60.0, 70.0, 150.0))
         };
+        // Guard against sharp spline kinks / double-backs that cause glyphs to
+        // pile on top of each other: if any consecutive segments turn > 60°,
+        // replace with a clean straight horizontal chord through the path midpoint.
+        let mut has_kink = false;
+        for w in path.windows(3) {
+            let v0 = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+            let v1 = [w[2][0] - w[1][0], w[2][1] - w[1][1]];
+            let l0 = (v0[0] * v0[0] + v0[1] * v0[1]).sqrt();
+            let l1 = (v1[0] * v1[0] + v1[1] * v1[1]).sqrt();
+            if l0 > 1e-4 && l1 > 1e-4 {
+                let cos_a = (v0[0] * v1[0] + v0[1] * v1[1]) / (l0 * l1);
+                if cos_a < 0.5 {
+                    has_kink = true;
+                    break;
+                }
+            }
+        }
+        let straight_fallback: Vec<[f32; 2]>;
+        let active_path: &[[f32; 2]] = if has_kink {
+            let mid = path[path.len() / 2];
+            let half = (total * 0.5).max(letter_length * 2.0);
+            straight_fallback = vec![[mid[0] - half, mid[1]], [mid[0] + half, mid[1]]];
+            &straight_fallback
+        } else {
+            path.as_slice()
+        };
+        let active_total: f32 = active_path.windows(2).map(|w| dist(w[0], w[1])).sum();
+
         let fs = font_world * ratio / 100.0;
         let scale = fs / sh as f32;
+        let text_chars: Vec<char> = text.chars().collect();
+        let mut cursor_char = 0usize;
         for (li, line_text) in lines.iter().enumerate() {
-            // tspan dy: first line (n-1)/-2 em, subsequent +1 em each.
+            // Skip separating whitespace between wrapped lines in the strip.
+            while cursor_char < text_chars.len() && text_chars[cursor_char].is_whitespace() {
+                cursor_char += 1;
+            }
+            let line_len = line_text.chars().count();
+            let start_char = cursor_char.min(strip.chars.len());
+            let end_char = (start_char + line_len).min(strip.chars.len());
+            cursor_char = end_char;
+            let line_glyphs = &strip.chars[start_char..end_char];
+
+            // `up = (uy, -ux)` points screen-UP (negative Y), so line 0 shifts
+            // upward (+0.55) and line 1 shifts downward (-0.55).
             let dy_em = if lines.len() > 1 {
-                if li == 0 {
-                    (lines.len() - 1) as f32 / -2.0
-                } else {
-                    li as f32 - 0.5
-                }
+                ((lines.len() - 1) as f32 * 0.5 - li as f32) * 1.1
             } else {
                 0.0
             };
             let n_off = dy_em * fs;
-            let text_px: f32 = strip
-                .chars
-                .iter()
-                .take(line_text.chars().count())
-                .map(|g| g.adv as f32 * scale)
-                .sum();
-            if text_px > total {
+            let text_px: f32 = line_glyphs.iter().map(|g| g.adv as f32 * scale).sum();
+            if text_px > active_total {
                 continue;
             }
-            let mut arc = (total - text_px) / 2.0; // startOffset 50%
-            for gc in strip.chars.iter().take(line_text.chars().count()) {
+            let mut arc = (active_total - text_px) / 2.0; // startOffset 50%
+            for gc in line_glyphs {
                 let gw = gc.bm_w as f32 * scale;
                 let gh = gc.h as f32 * scale;
-                let (mid, ang) = point_at(path, arc + gw / 2.0);
+                let (mid, ang) = point_at(active_path, arc + gw / 2.0);
                 let (ux, uy) = (ang.cos(), ang.sin());
                 let (upx, upy) = (uy, -ux); // screen up
                 let cx = mid[0] + upx * n_off;
