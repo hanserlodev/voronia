@@ -56,13 +56,15 @@ impl Camera {
         }
     }
 
-    /// Updates the aspect when the window size changes.
+    /// Updates the aspect when the viewport size changes and keeps the camera
+    /// strictly inside map bounds so no empty margins appear.
     pub fn set_viewport(&mut self, width: u32, height: u32) {
         self.aspect = if height == 0 {
             1.0
         } else {
             width as f32 / height as f32
         };
+        self.constrain();
     }
 
     #[inline]
@@ -155,55 +157,40 @@ impl Camera {
         let cy = (self.bounds_min[1] + self.bounds_max[1]) * 0.5;
         let w = (self.bounds_max[0] - self.bounds_min[0]).max(1.0);
         let h = (self.bounds_max[1] - self.bounds_min[1]).max(1.0);
-        // Small padding so coastline fractal smearing is not clipped at the
-        // window edge, but keep it tight so the map fills the screen (cols of
-        // ocean beyond the world edge are not part of the map).
-        let pad = 1.03;
-        let w_needed = w * pad;
-        let h_needed = h * pad;
-        let h_for_w = w_needed / self.aspect.max(1e-6);
-        // Fit to cover the whole viewport (like Azgaar's `fitMapToScreen`):
-        // pick the smaller visible height so the map fills the window entirely,
-        // cropping the axis that does not match, instead of leaving letterbox
-        // (empty, gray) bands outside the world.
-        let extent_y = h_needed.min(h_for_w);
+        // Cover-fit with zero empty margin: the map fills 100% of the available
+        // viewport at any window aspect ratio (no black bars on any side).
+        let h_for_w = w / self.aspect.max(1e-6);
+        let extent_y = h.min(h_for_w);
         self.center = [cx, cy];
         self.extent_y = extent_y.clamp(Self::MIN_EXTENT, Self::MAX_EXTENT);
         self.constrain();
     }
 
-    /// Restrains center and zoom so the map cannot be lost.
+    /// Restrains zoom and center strictly within the map bounds so the map
+    /// always covers 100% of the viewport with zero dark margins outside.
     fn constrain(&mut self) {
+        let map_w = (self.bounds_max[0] - self.bounds_min[0]).max(1.0);
+        let map_h = (self.bounds_max[1] - self.bounds_min[1]).max(1.0);
+
+        let min_ext = (map_w.min(map_h) * 0.005).max(4.0);
+        // Never zoom out further than exact cover-fit of the map.
+        let cover_ext = map_h.min(map_w / self.aspect.max(1e-6)).max(min_ext);
+        self.extent_y = self.extent_y.clamp(min_ext, cover_ext);
+
         let half_w = self.extent_x() * 0.5;
         let half_h = self.extent_y * 0.5;
-        let map_w = self.bounds_max[0] - self.bounds_min[0];
-        let map_h = self.bounds_max[1] - self.bounds_min[1];
-        let margin_x = map_w * 0.3;
-        let margin_y = map_h * 0.3;
-
-        if half_w < map_w * 0.5 + margin_x {
-            self.center[0] = self.center[0].clamp(
-                self.bounds_min[0] - margin_x + half_w,
-                self.bounds_max[0] + margin_x - half_w,
-            );
+        if half_w < map_w * 0.5 {
+            self.center[0] =
+                self.center[0].clamp(self.bounds_min[0] + half_w, self.bounds_max[0] - half_w);
         } else {
             self.center[0] = (self.bounds_min[0] + self.bounds_max[0]) * 0.5;
         }
-        if half_h < map_h * 0.5 + margin_y {
-            self.center[1] = self.center[1].clamp(
-                self.bounds_min[1] - margin_y + half_h,
-                self.bounds_max[1] + margin_y - half_h,
-            );
+        if half_h < map_h * 0.5 {
+            self.center[1] =
+                self.center[1].clamp(self.bounds_min[1] + half_h, self.bounds_max[1] - half_h);
         } else {
             self.center[1] = (self.bounds_min[1] + self.bounds_max[1]) * 0.5;
         }
-
-        let min_ext = (map_w.min(map_h) * 0.005).max(4.0);
-        // The map should never shrink beyond roughly fitting the window. More
-        // zoom-out only lets the user see endless blue void outside the world,
-        // which is meaningless (Azgaar has no ocean beyond the world edge).
-        let max_ext = map_w.max(map_h).max(min_ext) * 1.2;
-        self.extent_y = self.extent_y.clamp(min_ext, max_ext);
     }
 
     const MIN_EXTENT: f32 = 4.0;
@@ -224,7 +211,7 @@ mod tests {
 
     #[test]
     fn zoom_in_keeps_cursor_world_pos() {
-        let mut cam = Camera::new([0.0, 0.0], 100.0, 400, 400);
+        let mut cam = Camera::new([500.0, 500.0], 100.0, 400, 400);
         let cursor = [200.0, 200.0];
         let before = cam.screen_to_world(cursor, [400.0, 400.0]);
         cam.zoom_at_cursor(cursor, [400.0, 400.0], 2.0);
@@ -243,10 +230,10 @@ mod tests {
 
     #[test]
     fn pan_moves_center_opposite_to_delta() {
-        let mut cam = Camera::new([0.0, 0.0], 100.0, 100, 100);
+        let mut cam = Camera::new([500.0, 500.0], 100.0, 100, 100);
         // Drag right -> map moves right -> world center moves left.
         cam.pan_by_screen_delta([10.0, 0.0], [100.0, 100.0]);
-        assert!((cam.center[0] - (-10.0)).abs() < 1e-3);
+        assert!((cam.center[0] - 490.0).abs() < 1e-3);
     }
 
     #[test]
@@ -255,7 +242,7 @@ mod tests {
         cam.frame_bounds([0.0, 0.0], [2000.0, 1000.0]);
         assert!((cam.center[0] - 1000.0).abs() < 1e-3);
         assert!((cam.center[1] - 500.0).abs() < 1e-3);
-        // aspect 2: bbox 2000x1000 padded (1.03) -> h_needed=1030, w_needed=2060 -> h_for_w=1030. extent_y=1030
-        assert!((cam.extent_y - 1030.0).abs() < 1e-3);
+        // aspect 2: bbox 2000x1000 cover-fit -> h_for_w=1000, extent_y=1000.
+        assert!((cam.extent_y - 1000.0).abs() < 1e-3);
     }
 }

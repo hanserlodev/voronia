@@ -368,6 +368,9 @@ struct State {
     show_new_modal: bool,
     show_welcome_modal: bool,
     show_sidebar: bool,
+    /// Physical-pixel `[x, y, w, h]` of the unobstructed map viewport
+    /// (excluding the top bar and collapsible left sidebar).
+    map_viewport_px: [f32; 4],
     /// "New Map" dialog fields + pending generation request.
     new_map_form: ui::NewMapForm,
     pending_new_map: Option<worldgen::NewMapRequest>,
@@ -1251,6 +1254,12 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         show_new_modal: false,
         show_welcome_modal: cfg.show_welcome,
         show_sidebar: true,
+        map_viewport_px: [
+            0.0,
+            0.0,
+            size.width.max(1) as f32,
+            size.height.max(1) as f32,
+        ],
         new_map_form: ui::NewMapForm::default(),
         pending_new_map: None,
         pending_load_path: None,
@@ -1258,6 +1267,16 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
 }
 
 impl State {
+    /// Returns `(cursor_in_map_px, map_size_px)` relative to the unobstructed
+    /// map viewport (excluding the top bar and left sidebar).
+    fn map_cursor_and_size(&self) -> ([f32; 2], [f32; 2]) {
+        let [vx, vy, vw, vh] = self.map_viewport_px;
+        (
+            [self.cursor_screen[0] - vx, self.cursor_screen[1] - vy],
+            [vw.max(1.0), vh.max(1.0)],
+        )
+    }
+
     fn handle_window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1294,21 +1313,17 @@ impl State {
                 self.cursor_screen = [position.x as f32, position.y as f32];
                 if self.pan_active {
                     if let Some(last) = self.pan_last {
-                        let size = self.window.inner_size();
                         let delta = [
                             self.cursor_screen[0] - last[0],
                             self.cursor_screen[1] - last[1],
                         ];
-                        self.camera
-                            .pan_by_screen_delta(delta, [size.width as f32, size.height as f32]);
+                        let (_, map_sz) = self.map_cursor_and_size();
+                        self.camera.pan_by_screen_delta(delta, map_sz);
                     }
                     self.pan_last = Some(self.cursor_screen);
                 } else {
-                    let size = [
-                        self.window.inner_size().width as f32,
-                        self.window.inner_size().height as f32,
-                    ];
-                    let world = self.camera.screen_to_world(self.cursor_screen, size);
+                    let (mc, map_sz) = self.map_cursor_and_size();
+                    let world = self.camera.screen_to_world(mc, map_sz);
                     self.hover_cell = pick_cell(world, &self.world.pack.points);
                 }
             }
@@ -1319,11 +1334,8 @@ impl State {
                     && shift_held
                     && self.tool_state.brush_mode != ui::BrushMode::None
                 {
-                    let size = [
-                        self.window.inner_size().width as f32,
-                        self.window.inner_size().height as f32,
-                    ];
-                    let world_pos = self.camera.screen_to_world(self.cursor_screen, size);
+                    let (mc, map_sz) = self.map_cursor_and_size();
+                    let world_pos = self.camera.screen_to_world(mc, map_sz);
                     if let Some(cid) = pick_cell(world_pos, &self.world.pack.points) {
                         let changed = match self.tool_state.brush_mode {
                             ui::BrushMode::None => 0,
@@ -1428,11 +1440,8 @@ impl State {
                     }
                 }
                 if *button == MouseButton::Right && *state == ElementState::Pressed {
-                    let size = [
-                        self.window.inner_size().width as f32,
-                        self.window.inner_size().height as f32,
-                    ];
-                    let world = self.camera.screen_to_world(self.cursor_screen, size);
+                    let (mc, map_sz) = self.map_cursor_and_size();
+                    let world = self.camera.screen_to_world(mc, map_sz);
                     if self.layer_flags.trade {
                         let pick_r = (self.camera.extent_y * 0.025).max(8.0);
                         if let Some(info) = self.trade_animator.pick_marker(world, pick_r) {
@@ -1449,12 +1458,8 @@ impl State {
                     MouseScrollDelta::PixelDelta(d) => -(d.y as f32),
                 };
                 let factor = (1.001_f32).powf(pixels);
-                let size = self.window.inner_size();
-                self.camera.zoom_at_cursor(
-                    self.cursor_screen,
-                    [size.width as f32, size.height as f32],
-                    factor,
-                );
+                let (mc, map_sz) = self.map_cursor_and_size();
+                self.camera.zoom_at_cursor(mc, map_sz, factor);
             }
             WindowEvent::RedrawRequested => {
                 self.redraw()?;
@@ -1505,9 +1510,8 @@ impl State {
         }
 
         let map_path = self.map_path.clone();
-        let cursor_screen = self.cursor_screen;
-        let surface_size = [win_px.width as f32, win_px.height as f32];
-        let world_cursor = self.camera.screen_to_world(cursor_screen, surface_size);
+        let (mc_px, map_sz_px) = self.map_cursor_and_size();
+        let world_cursor = self.camera.screen_to_world(mc_px, map_sz_px);
         let picked_cell = self.picked_cell;
 
         // FMG `scale` relative to the initial fit: >1 zoomed in, <1 out.
@@ -1666,6 +1670,7 @@ impl State {
         let export_texture_shift = *texture_shift;
 
         let cursor_screen = self.cursor_screen;
+        let mut map_rect_logical = [0.0_f32, 0.0, 1.0, 1.0];
         let output = self.egui_ctx.run(raw_input, |ctx| {
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z)) {
                 *undo_requested = true;
@@ -1823,7 +1828,6 @@ impl State {
                     }
                     if ui.button("Fit").clicked() {
                         camera.frame_bounds(mesh_bounds_min, mesh_bounds_max);
-                        camera.set_viewport(surface_size[0] as u32, surface_size[1] as u32);
                     }
                     ui.toggle_value(&mut overviews.show_minimap, "Minimap");
 
@@ -1896,6 +1900,16 @@ impl State {
                         });
                     });
             }
+
+            // Capture the unobstructed map area (right of sidebar, below top bar)
+            // so Pass 1 renders strictly inside it without being covered by panels.
+            let avail = ctx.available_rect();
+            map_rect_logical = [
+                avail.min.x.max(0.0),
+                avail.min.y.max(0.0),
+                avail.width().max(1.0),
+                avail.height().max(1.0),
+            ];
 
             // --- Floating FMG Overview Windows ---
             let mut oc = ui::OverviewsContext {
@@ -2113,6 +2127,28 @@ impl State {
             pixels_per_point,
         };
 
+        // Sync unobstructed map viewport (physical px) and camera aspect/cover-fit.
+        let vx = (map_rect_logical[0] * pixels_per_point)
+            .clamp(0.0, (screen_size_px.width.saturating_sub(1)) as f32);
+        let vy = (map_rect_logical[1] * pixels_per_point)
+            .clamp(0.0, (screen_size_px.height.saturating_sub(1)) as f32);
+        let vw = (map_rect_logical[2] * pixels_per_point)
+            .clamp(1.0, (screen_size_px.width as f32 - vx).max(1.0));
+        let vh = (map_rect_logical[3] * pixels_per_point)
+            .clamp(1.0, (screen_size_px.height as f32 - vy).max(1.0));
+        self.map_viewport_px = [vx, vy, vw, vh];
+        self.camera.set_viewport(vw as u32, vh as u32);
+        let cam_uniform = self.camera.uniform();
+        self.renderer.queue.write_buffer(
+            &self.renderer.camera_buf,
+            0,
+            bytemuck::cast_slice(&[cam_uniform]),
+        );
+        let map_w_world = (self.mesh_bounds_max[0] - self.mesh_bounds_min[0]).max(1.0);
+        let map_h_world = (self.mesh_bounds_max[1] - self.mesh_bounds_min[1]).max(1.0);
+        self.fit_extent_y = map_h_world.min(map_w_world / self.camera.aspect.max(1e-6));
+        let zoom_scale = self.fit_extent_y / self.camera.extent_y.max(1.0);
+
         // ---- Wgpu passes ----
         let surface_texture = self.renderer.surface.get_current_texture()?;
         let resolve_view = surface_texture
@@ -2124,17 +2160,13 @@ impl State {
             .as_ref()
             .expect("msaa_view present when the renderer was created with MSAA");
 
-        // Update viewport (glyphon)
+        // Update viewport (glyphon) to match the exact unobstructed map viewport.
         if let Some(ref mut ts) = self.text_system {
-            ts.resize(
-                &self.renderer.queue,
-                screen_size_px.width,
-                screen_size_px.height,
-            );
+            ts.resize(&self.renderer.queue, vw as u32, vh as u32);
         }
 
         // Screen-space text overlays (glyphon): only re-shape when camera,
-        // viewport size, or text-layer flags actually change.
+        // map viewport size, or text-layer flags actually change.
         let text_flags_mask = (self.layer_flags.coordinates as u8)
             | ((self.layer_flags.temperature as u8) << 1)
             | ((self.layer_flags.goods as u8) << 2)
@@ -2142,8 +2174,8 @@ impl State {
             | ((self.layer_flags.burgs as u8) << 4)
             | ((self.layer_flags.labels as u8) << 5);
         let text_key = (
-            screen_size_px.width,
-            screen_size_px.height,
+            vw as u32,
+            vh as u32,
             [
                 self.camera.center[0].to_bits(),
                 self.camera.center[1].to_bits(),
@@ -2155,7 +2187,7 @@ impl State {
         if self.last_text_key != Some(text_key) {
             self.last_text_key = Some(text_key);
             let mut text_labels: Vec<vor_render::Label> = Vec::new();
-            let surface = [screen_size_px.width as f32, screen_size_px.height as f32];
+            let surface = [vw, vh];
 
             // Graticule labels: font size follows the FMG formula
             // (`desired / scale**0.8` world units). Longitude labels ride the
@@ -2331,6 +2363,7 @@ impl State {
 
             if let Some(ref mut ts) = self.text_system {
                 ts.prepare(&self.renderer.device, &self.renderer.queue, &text_labels);
+                ts.trim();
             }
         }
 
@@ -2381,6 +2414,11 @@ impl State {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+
+            // Render strictly inside the unobstructed map viewport (never
+            // hidden behind the top bar or left sidebar).
+            pass.set_viewport(vx, vy, vw, vh, 0.0, 1.0);
+            pass.set_scissor_rect(vx as u32, vy as u32, vw as u32, vh as u32);
 
             // Ocean background: covers the world rectangle first (FMG #ocean),
             // then the tileable pattern rect (#oceanPattern, 20% opacity).
@@ -2495,11 +2533,6 @@ impl State {
             .queue
             .submit(std::iter::once(encoder.finish()));
         surface_texture.present();
-
-        // Trim glyphon atlas (frees the cache of unused glyphs)
-        if let Some(ref mut ts) = self.text_system {
-            ts.trim();
-        }
 
         // ---- Texture reload (if name changed) ----
         if self.texture_name != last_texture {
