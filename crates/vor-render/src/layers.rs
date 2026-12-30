@@ -13,6 +13,7 @@ impl DirtyFlags {
     pub const RIVERS: Self = Self(1 << 7);
     pub const ROUTES: Self = Self(1 << 8);
     pub const BURGS: Self = Self(1 << 9);
+    pub const MILITARY: Self = Self(1 << 11);
     pub const FULL_RELOAD: Self = Self(1 << 31);
 
     pub const fn is_empty(self) -> bool {
@@ -72,6 +73,7 @@ pub struct LayerFlags {
     pub borders_province: bool,
     pub borders_culture: bool,
     pub markers: bool,
+    pub military: bool,
     pub rulers: bool,
     pub labels: bool,
     /// FMG "Wind Rose" toggle — the compass rose (child 10 of `#viewbox`).
@@ -109,6 +111,7 @@ impl LayerFlags {
             borders_province: false,
             borders_culture: false,
             markers: false,
+            military: false,
             rulers: false,
             labels: false,
             wind_rose: false,
@@ -545,6 +548,7 @@ mod tests {
             scale_bar: false,
             labels: false,
             markers: false,
+            military: false,
             rulers: false,
             ..LayerFlags::default()
         };

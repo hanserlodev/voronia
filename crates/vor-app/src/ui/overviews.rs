@@ -48,6 +48,9 @@ pub struct OverviewsState {
     pub show_religions: bool,
     pub show_burgs: bool,
     pub show_diplomacy: bool,
+    pub show_military: bool,
+    pub show_regiments: bool,
+    pub show_battle: bool,
     pub show_rivers: bool,
     pub show_biomes: bool,
     pub show_lakes: bool,
@@ -117,6 +120,7 @@ pub struct OverviewsState {
     pub deals_sort: SortState,
     pub production_sort: SortState,
     pub biome_color_edits: HashMap<u8, String>,
+    pub military_ui: crate::ui::military::MilitaryUiState,
 }
 
 pub struct OverviewsContext<'a> {
@@ -145,8 +149,9 @@ pub fn show_all(ctx: &egui::Context, mut oc: OverviewsContext<'_>) {
         show_burgs_window(ctx, &mut oc);
     }
     if oc.state.show_diplomacy {
-        show_diplomacy_window(ctx, &mut oc);
+        crate::ui::military::show_diplomacy_window(ctx, &mut oc);
     }
+    crate::ui::military::show_military_windows(ctx, &mut oc);
     if oc.state.show_rivers {
         show_rivers_window(ctx, &mut oc);
     }
@@ -1185,86 +1190,6 @@ fn show_burgs_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
             });
         });
     oc.state.show_burgs = open;
-}
-
-fn diplomacy_color(rel: &str) -> egui::Color32 {
-    match rel {
-        "Ally" => egui::Color32::from_rgb(76, 175, 80),
-        "Friendly" => egui::Color32::from_rgb(139, 195, 74),
-        "Vassal" | "Suzerain" => egui::Color32::from_rgb(66, 165, 245),
-        "Suspicious" => egui::Color32::from_rgb(255, 193, 7),
-        "Rival" => egui::Color32::from_rgb(255, 152, 0),
-        "Enemy" => egui::Color32::from_rgb(239, 83, 80),
-        _ => egui::Color32::from_rgb(150, 150, 150),
-    }
-}
-
-fn show_diplomacy_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {
-    let mut open = oc.state.show_diplomacy;
-    egui::Window::new("Diplomacy Matrix (Read-only)")
-        .open(&mut open)
-        .resizable(true)
-        .default_size([700.0, 400.0])
-        .show(ctx, |ui| {
-            let active_states: Vec<&vor_core::State> = oc
-                .world
-                .states
-                .iter()
-                .filter(|s| s.id > 0 && !s.removed)
-                .collect();
-            if active_states.is_empty() {
-                ui.label("No active states.");
-                return;
-            }
-            let has_dip = active_states
-                .iter()
-                .any(|s| s.diplomacy.as_array().is_some_and(|a| !a.is_empty()));
-            if !has_dip {
-                ui.label("No diplomacy data in this world (import an Azgaar .map with diplomacy).");
-                return;
-            }
-
-            egui::ScrollArea::both().max_height(340.0).show(ui, |ui| {
-                egui::Grid::new("diplomacy_matrix_grid")
-                    .striped(true)
-                    .spacing([6.0, 3.0])
-                    .show(ui, |ui| {
-                        ui.label("");
-                        for s in &active_states {
-                            let short: String = s.name.chars().take(6).collect();
-                            ui.label(short).on_hover_text(&s.name);
-                        }
-                        ui.end_row();
-
-                        for row_s in &active_states {
-                            ui.label(&row_s.name);
-                            let arr = row_s.diplomacy.as_array();
-                            for col_s in &active_states {
-                                if row_s.id == col_s.id {
-                                    ui.label("—");
-                                } else {
-                                    let rel = arr
-                                        .and_then(|a| a.get(col_s.id as usize))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("x");
-                                    if rel == "x" || rel == "Unknown" {
-                                        ui.label("·");
-                                    } else {
-                                        let short: String = rel.chars().take(3).collect();
-                                        ui.colored_label(diplomacy_color(rel), short)
-                                            .on_hover_text(format!(
-                                                "{} ↔ {}: {rel}",
-                                                row_s.name, col_s.name
-                                            ));
-                                    }
-                                }
-                            }
-                            ui.end_row();
-                        }
-                    });
-            });
-        });
-    oc.state.show_diplomacy = open;
 }
 
 fn show_rivers_window(ctx: &egui::Context, oc: &mut OverviewsContext<'_>) {

@@ -33,6 +33,7 @@ pub mod entities;
 pub mod error;
 pub mod feature;
 pub mod grid;
+pub mod military;
 pub mod pack;
 pub mod serde_json_string;
 pub mod settings;

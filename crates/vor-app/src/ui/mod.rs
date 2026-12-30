@@ -2,6 +2,7 @@ mod about;
 mod economy_overviews;
 mod info;
 mod layers;
+pub mod military;
 mod modals;
 mod options;
 pub mod overviews;
@@ -12,6 +13,7 @@ mod world_tools;
 pub use about::show as about_tab;
 pub use info::show as info_tab;
 pub use layers::show as layers_tab;
+pub use military::draw_military_overlay;
 pub use modals::{
     export_modal, load_modal, new_map_modal, save_modal, welcome_modal, NewMapForm, WelcomeAction,
 };

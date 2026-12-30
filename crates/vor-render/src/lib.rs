@@ -50,6 +50,7 @@ pub mod marker_layer;
 pub use marker_layer::{build_marker_emoji_mesh, build_marker_pins, MarkerLabel};
 pub mod market;
 pub mod mesh;
+pub mod military;
 pub mod ocean_layers;
 pub mod population_layer;
 pub mod precipitation;
@@ -107,6 +108,7 @@ pub use layers::LayerFlags;
 pub use mesh::{
     build_land_cells_mask_mesh, build_landmass_mesh, build_pack_mesh, laplacian_smooth_vertices,
 };
+pub use military::{collect_regiment_draw_items, RegimentDrawItem};
 pub use population_layer::build_population_bars_mesh;
 pub use precipitation::build_precipitation_mesh;
 pub use province_layer::build_province_mesh;

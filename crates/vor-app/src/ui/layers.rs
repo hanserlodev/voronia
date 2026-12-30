@@ -162,16 +162,15 @@ impl Preset {
             }
             Preset::Military => {
                 // FMG military: toggleBorders, toggleBurgIcons, toggleLabels, toggleLakes, toggleMilitary, toggleRivers, toggleRoutes, toggleScaleBar, toggleStates (+ vignette)
-                // toggleMilitary has no Voronia flag — mapped to rulers (closest overlay)
                 f.borders_state = true;
                 f.burgs = true;
                 f.labels = true;
                 f.lakes = true;
+                f.military = true;
                 f.rivers = true;
                 f.routes = true;
                 f.scale_bar = true;
                 f.states = true;
-                f.rulers = true;
             }
             Preset::Emblems => {
                 // FMG emblems: toggleBorders, toggleBurgIcons, toggleIce, toggleEmblems, toggleLakes, toggleRivers, toggleRoutes, toggleScaleBar, toggleStates
@@ -232,6 +231,7 @@ fn fields_match(a: &LayerFlags, b: &LayerFlags) -> bool {
         && a.borders_province == b.borders_province
         && a.borders_culture == b.borders_culture
         && a.markers == b.markers
+        && a.military == b.military
         && a.rulers == b.rulers
         && a.labels == b.labels
         && a.wind_rose == b.wind_rose
@@ -406,9 +406,10 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
                 checkbox(ui, layer_flags, "Labels", |f| &mut f.labels);
                 checkbox(ui, layer_flags, "Markers", |f| &mut f.markers);
                 ui.end_row();
+                checkbox(ui, layer_flags, "Military", |f| &mut f.military);
                 checkbox(ui, layer_flags, "Rulers", |f| &mut f.rulers);
-                checkbox(ui, layer_flags, "Scale bar", |f| &mut f.scale_bar);
                 ui.end_row();
+                checkbox(ui, layer_flags, "Scale bar", |f| &mut f.scale_bar);
                 checkbox(ui, layer_flags, "Wind rose", |f| &mut f.wind_rose);
                 ui.end_row();
             });
