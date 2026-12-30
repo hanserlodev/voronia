@@ -13,6 +13,7 @@ path = "src/lib.rs"
 [dependencies]
 vor-core = { path = "../vor-core" }
 serde.workspace = true
+serde_json.workspace = true
 bincode.workspace = true
 thiserror.workspace = true
 

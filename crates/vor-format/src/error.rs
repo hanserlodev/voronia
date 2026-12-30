@@ -8,6 +8,9 @@ pub enum FormatError {
     #[error("bincode error: {0}")]
     Bincode(#[from] bincode::Error),
 
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+
     #[error("invalid magic bytes: expected VORN, found {found:?}")]
     InvalidMagic { found: [u8; 4] },
 

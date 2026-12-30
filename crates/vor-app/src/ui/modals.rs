@@ -98,6 +98,43 @@ pub fn export_modal(
             });
 
             ui.separator();
+            ui.label("FMG JSON (1:1 Compatible):");
+            ui.add_space(4.0);
+            let json_kinds = [
+                ("Full JSON…", vor_format::ExportJsonKind::Full),
+                ("Minimal JSON…", vor_format::ExportJsonKind::Minimal),
+                ("Pack Cells…", vor_format::ExportJsonKind::PackCells),
+                ("Grid Cells…", vor_format::ExportJsonKind::GridCells),
+            ];
+            egui::Grid::new("export_fmg_json_grid")
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    for (idx, (label, kind)) in json_kinds.iter().enumerate() {
+                        if ui.button(*label).clicked() {
+                            let chosen = rfd::FileDialog::new()
+                                .set_title(format!("Export FMG {} JSON", kind.suffix()))
+                                .add_filter("FMG JSON", &["json"])
+                                .set_file_name(format!("{default_stem} {}.json", kind.suffix()))
+                                .save_file();
+                            if let Some(path) = chosen {
+                                match vor_format::export_json(world, *kind, &path) {
+                                    Ok(()) => tracing::info!(
+                                        "FMG {} JSON exported: {}",
+                                        kind.suffix(),
+                                        path.display()
+                                    ),
+                                    Err(e) => tracing::warn!("JSON export failed: {e}"),
+                                }
+                            }
+                        }
+                        if idx % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
+
+            ui.separator();
             ui.small(format!(
                 "Default folder: {}",
                 vorn_save_path

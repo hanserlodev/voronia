@@ -2694,6 +2694,14 @@ pub fn run_cli() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let export_only = args.iter().any(|a| a == "--export-vorn");
     let export_svg = args.iter().any(|a| a == "--export-svg");
+    let export_json_kind = if args.iter().any(|a| a == "--export-json") {
+        let mode = arg_value(&args, "--export-json")
+            .and_then(|s| vor_format::ExportJsonKind::from_cli_str(&s))
+            .unwrap_or(vor_format::ExportJsonKind::Full);
+        Some(mode)
+    } else {
+        None
+    };
     let generate = args.iter().any(|a| a == "--generate" || a == "--new");
 
     if generate {
@@ -2746,6 +2754,18 @@ pub fn run_cli() -> anyhow::Result<()> {
             svg_export::export_svg(&world, &svg_path)
                 .map_err(|e| anyhow::anyhow!("save .svg: {e}"))?;
             info!("exported: {}", svg_path.display());
+            return Ok(());
+        }
+
+        if let Some(kind) = export_json_kind {
+            let json_path = PathBuf::from(format!(
+                "generated-{}-{}.json",
+                world.header.seed,
+                kind.suffix()
+            ));
+            vor_format::export_json(&world, kind, &json_path)
+                .map_err(|e| anyhow::anyhow!("save .json: {e}"))?;
+            info!("exported: {}", json_path.display());
             return Ok(());
         }
 
@@ -2805,6 +2825,18 @@ pub fn run_cli() -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("Loader::load: {e}"))?
             .world
     };
+
+    if let Some(kind) = export_json_kind {
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("voronia");
+        let json_path = path.with_file_name(format!("{stem}-{}.json", kind.suffix()));
+        vor_format::export_json(&world, kind, &json_path)
+            .map_err(|e| anyhow::anyhow!("save .json: {e}"))?;
+        info!("exported: {}", json_path.display());
+        return Ok(());
+    }
 
     if export_only {
         let vorn_path = path.with_extension("vorn");

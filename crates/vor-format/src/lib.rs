@@ -1,9 +1,11 @@
 pub mod error;
+pub mod fmg_json;
 pub mod header;
 pub mod load;
 pub mod save;
 
 pub use error::FormatError;
+pub use fmg_json::{export_json, to_json_string, to_json_value, ExportJsonKind};
 pub use header::{VornHeader, VornMetadata, VORN_FORMAT_VERSION, VORN_MAGIC};
 pub use load::load;
 pub use save::save;
