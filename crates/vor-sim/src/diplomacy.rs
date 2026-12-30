@@ -807,13 +807,13 @@ mod tests {
             let row_a = diplomacy_row_from_value(&w1.states[a].diplomacy);
             assert_eq!(row_a.len(), w1.states.len());
             assert_eq!(row_a[a], DiplomacyRelation::SelfX);
-            for b in 1..w1.states.len() {
+            for (b, &rel_ab) in row_a.iter().enumerate().skip(1) {
                 if a == b {
                     continue;
                 }
                 let row_b = diplomacy_row_from_value(&w1.states[b].diplomacy);
                 assert_eq!(
-                    row_a[b].reciprocal(),
+                    rel_ab.reciprocal(),
                     row_b[a],
                     "asymmetric relation between {a} and {b}"
                 );
