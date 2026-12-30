@@ -35,6 +35,7 @@ pub mod coastline_stroke;
 pub mod compass;
 pub mod coordinates;
 pub mod culture_layer;
+pub mod emblems;
 pub mod goods;
 pub use goods::{
     build_goods_burg_plates, build_goods_icon_circles_mesh, goods_icon_quads, BurgPlateLabel,

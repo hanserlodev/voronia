@@ -175,9 +175,9 @@ impl Preset {
             }
             Preset::Emblems => {
                 // FMG emblems: toggleBorders, toggleBurgIcons, toggleIce, toggleEmblems, toggleLakes, toggleRivers, toggleRoutes, toggleScaleBar, toggleStates
-                // toggleEmblems deferred — base layers only
                 f.borders_state = true;
                 f.burgs = true;
+                f.emblems = true;
                 f.ice = true;
                 f.lakes = true;
                 f.rivers = true;
@@ -226,6 +226,7 @@ fn fields_match(a: &LayerFlags, b: &LayerFlags) -> bool {
         && a.religions == b.religions
         && a.population == b.population
         && a.burgs == b.burgs
+        && a.emblems == b.emblems
         && a.markets == b.markets
         && a.trade == b.trade
         && a.borders_state == b.borders_state
@@ -365,6 +366,7 @@ pub fn show(ui: &mut egui::Ui, layer_flags: &mut LayerFlags) {
                 checkbox(ui, layer_flags, "Trade", |f| &mut f.trade);
                 ui.end_row();
                 checkbox(ui, layer_flags, "Zones", |f| &mut f.zones);
+                checkbox(ui, layer_flags, "Emblems", |f| &mut f.emblems);
                 ui.end_row();
             });
     });

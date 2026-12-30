@@ -375,6 +375,8 @@ struct State {
     edit_buffer: EditBuffer,
     tool_state: ui::ToolState,
     overviews: ui::OverviewsState,
+    emblem_cache: ui::EmblemTextureCache,
+    emblem_editor: ui::EmblemsEditorState,
     dirty: bool,
     dirty_flags: vor_render::layers::DirtyFlags,
     snapshot_requested: bool,
@@ -1198,6 +1200,8 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         edit_buffer,
         tool_state: ui::ToolState::default(),
         overviews: ui::OverviewsState::default(),
+        emblem_cache: ui::EmblemTextureCache::new(),
+        emblem_editor: ui::EmblemsEditorState::default(),
         dirty: false,
         dirty_flags: vor_render::layers::DirtyFlags::NONE,
         snapshot_requested: false,
@@ -1668,7 +1672,10 @@ impl State {
         let edit_buffer = &mut self.edit_buffer;
         let tool_state = &mut self.tool_state;
         let overviews = &mut self.overviews;
+        let emblem_cache = &mut self.emblem_cache;
+        let emblem_editor = &mut self.emblem_editor;
         let dirty = &mut self.dirty;
+        let dirty_flags = &mut self.dirty_flags;
         let show_export = &mut self.show_export_modal;
         let show_save = &mut self.show_save_modal;
         let show_load = &mut self.show_load_modal;
@@ -1899,9 +1906,15 @@ impl State {
 
                         egui::ScrollArea::vertical().show(ui, |ui| match *active_tab {
                             ui::TabId::Layers => ui::layers_tab(ui, layer_flags),
-                            ui::TabId::Info => {
-                                ui::info_tab(ui, picked_cell, world, edit_buffer, dirty)
-                            }
+                            ui::TabId::Info => ui::info_tab(
+                                ui,
+                                picked_cell,
+                                world,
+                                edit_buffer,
+                                dirty,
+                                emblem_cache,
+                                emblem_editor,
+                            ),
                             ui::TabId::Tools => ui::tools_tab(
                                 ui,
                                 ui::ToolsContext {
@@ -1909,6 +1922,7 @@ impl State {
                                     dirty,
                                     tool_state,
                                     overviews,
+                                    show_emblems_editor: &mut emblem_editor.open,
                                     picked_cell,
                                 },
                             ),
@@ -1952,6 +1966,15 @@ impl State {
                 avail.height().max(1.0),
             ];
 
+            ui::draw_emblems_overlay(
+                ctx,
+                world,
+                camera,
+                map_rect_logical,
+                layer_flags,
+                emblem_cache,
+            );
+
             // --- Floating FMG Overview Windows ---
             let mut oc = ui::OverviewsContext {
                 world,
@@ -1973,6 +1996,14 @@ impl State {
                 },
             );
             ui::show_world_tools_windows(ctx, &mut oc, tool_state, picked_cell);
+            ui::show_emblems_editor_window(
+                ctx,
+                world,
+                emblem_editor,
+                emblem_cache,
+                dirty,
+                dirty_flags,
+            );
 
             // --- Modals (outside sidebar, centered) ---
             if *show_export {
@@ -2601,6 +2632,9 @@ impl State {
         // Incremental GPU layer updates for canvas brush strokes (no renderer teardown).
         let pending_flags = self.dirty_flags.take();
         if !pending_flags.is_empty() {
+            if pending_flags.contains(vor_render::layers::DirtyFlags::EMBLEMS) {
+                self.emblem_cache.invalidate();
+            }
             let hm_opts = vor_render::isoline::HeightmapBandOptions {
                 scheme: self.heightmap_scheme,
                 skip: self.heightmap_skip,

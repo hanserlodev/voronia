@@ -1,5 +1,6 @@
 mod about;
 mod economy_overviews;
+mod emblems;
 mod info;
 mod layers;
 mod modals;
@@ -10,6 +11,9 @@ mod tools;
 mod world_tools;
 
 pub use about::show as about_tab;
+pub use emblems::{
+    draw_emblems_overlay, show_emblems_editor_window, EmblemTextureCache, EmblemsEditorState,
+};
 pub use info::show as info_tab;
 pub use layers::show as layers_tab;
 pub use modals::{

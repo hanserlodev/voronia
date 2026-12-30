@@ -2,6 +2,7 @@ pub mod biomes;
 pub mod burgs;
 pub mod climate;
 pub mod cultures;
+pub mod emblems;
 pub mod features;
 pub mod goods;
 pub mod goods_data;

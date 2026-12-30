@@ -68,6 +68,7 @@ pub struct ToolsContext<'a> {
     pub dirty: &'a mut bool,
     pub tool_state: &'a mut ToolState,
     pub overviews: &'a mut OverviewsState,
+    pub show_emblems_editor: &'a mut bool,
     pub picked_cell: Option<usize>,
 }
 
@@ -95,6 +96,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
                 ui.toggle_value(&mut ctx.overviews.show_cultures, "Cultures");
                 ui.toggle_value(&mut ctx.overviews.show_religions, "Religions");
                 ui.toggle_value(&mut ctx.overviews.show_burgs, "Burgs");
+                ui.toggle_value(ctx.show_emblems_editor, "Emblems");
                 ui.toggle_value(&mut ctx.overviews.show_diplomacy, "Diplomacy");
                 ui.toggle_value(&mut ctx.overviews.show_namesbases, "Names");
             });

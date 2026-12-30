@@ -111,7 +111,7 @@ pub fn generate_world(request: &NewMapRequest) -> Result<World> {
         version: env!("CARGO_PKG_VERSION").to_string(),
         license: "File can be loaded in azgaar.github.io/Fantasy-Map-Generator".to_string(),
         date: today_iso(),
-        seed,
+        seed: seed.clone(),
         graph_width: width,
         graph_height: height,
         map_id: now_millis(),
@@ -164,6 +164,7 @@ pub fn generate_world(request: &NewMapRequest) -> Result<World> {
         ..World::default()
     };
     add_routes(&mut world);
+    vor_sim::emblems::generate_world_emblems(&mut world, &seed);
     Ok(world)
 }
 

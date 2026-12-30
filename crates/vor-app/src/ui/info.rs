@@ -1,7 +1,9 @@
+use crate::ui::emblems::{show_emblem_preview_strip, EmblemTextureCache, EmblemsEditorState};
 use vor_core::entities::culture::CultureType;
 use vor_core::entities::state::GovernmentForm;
 use vor_core::World;
 use vor_edit::{EditBuffer, SelectedEntity};
+use vor_render::emblems::EmblemKind;
 
 pub fn show(
     ui: &mut egui::Ui,
@@ -9,6 +11,8 @@ pub fn show(
     world: &mut World,
     edit_buffer: &mut EditBuffer,
     dirty: &mut bool,
+    emblem_cache: &mut EmblemTextureCache,
+    emblem_editor: &mut EmblemsEditorState,
 ) {
     let pop_rate = world.settings.population_rate;
 
@@ -175,12 +179,12 @@ pub fn show(
                 edit_buffer.load_entity(world);
             }
         });
-        show_entity_editor(ui, world, edit_buffer, dirty);
+        show_entity_editor(ui, world, edit_buffer, dirty, emblem_cache, emblem_editor);
     } else {
         ui.label("Right-click on map to inspect");
         if edit_buffer.selected_entity_id.is_some() {
             ui.separator();
-            show_entity_editor(ui, world, edit_buffer, dirty);
+            show_entity_editor(ui, world, edit_buffer, dirty, emblem_cache, emblem_editor);
         }
     }
 }
@@ -190,6 +194,8 @@ fn show_entity_editor(
     world: &mut World,
     edit_buffer: &mut EditBuffer,
     dirty: &mut bool,
+    emblem_cache: &mut EmblemTextureCache,
+    emblem_editor: &mut EmblemsEditorState,
 ) {
     let pop_rate = world.settings.population_rate;
     let dist2 = world.settings.distance_scale * world.settings.distance_scale;
@@ -210,6 +216,14 @@ fn show_entity_editor(
             } else {
                 state.full_name.clone()
             });
+            show_emblem_preview_strip(
+                ui,
+                EmblemKind::State,
+                id,
+                &state.coat_of_arms.payload,
+                emblem_cache,
+                emblem_editor,
+            );
             let culture_name = world
                 .cultures
                 .iter()
@@ -372,6 +386,14 @@ fn show_entity_editor(
                 if burg.is_capital { "★ " } else { "" },
                 burg.name
             ));
+            show_emblem_preview_strip(
+                ui,
+                EmblemKind::Burg,
+                id,
+                &burg.coat_of_arms.payload,
+                emblem_cache,
+                emblem_editor,
+            );
             ui.label(format!(
                 "Group: {} · Pop: {:.0} · Type: {:?}",
                 burg.group,

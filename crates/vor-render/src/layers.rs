@@ -13,6 +13,7 @@ impl DirtyFlags {
     pub const RIVERS: Self = Self(1 << 7);
     pub const ROUTES: Self = Self(1 << 8);
     pub const BURGS: Self = Self(1 << 9);
+    pub const EMBLEMS: Self = Self(1 << 10);
     pub const FULL_RELOAD: Self = Self(1 << 31);
 
     pub const fn is_empty(self) -> bool {
@@ -65,6 +66,7 @@ pub struct LayerFlags {
     pub religions: bool,
     pub population: bool,
     pub burgs: bool,
+    pub emblems: bool,
     pub markets: bool,
     pub trade: bool,
     // Overlay
@@ -103,6 +105,7 @@ impl LayerFlags {
             religions: false,
             population: false,
             burgs: false,
+            emblems: false,
             markets: false,
             trade: false,
             borders_state: false,
