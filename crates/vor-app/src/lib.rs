@@ -1974,6 +1974,9 @@ impl State {
                 layer_flags,
                 emblem_cache,
             );
+            if layer_flags.military {
+                ui::draw_military_overlay(ctx, world, camera, map_rect_logical);
+            }
 
             // --- Floating FMG Overview Windows ---
             let mut oc = ui::OverviewsContext {

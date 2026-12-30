@@ -164,7 +164,10 @@ pub fn generate_world(request: &NewMapRequest) -> Result<World> {
         ..World::default()
     };
     add_routes(&mut world);
-    vor_sim::emblems::generate_world_emblems(&mut world, &seed);
+    let world_seed = world.header.seed.clone();
+    vor_sim::emblems::generate_world_emblems(&mut world, &world_seed);
+    vor_sim::diplomacy::generate_diplomacy(&mut world, &world_seed);
+    vor_sim::military::generate_military(&mut world, &world_seed);
     Ok(world)
 }
 
@@ -606,6 +609,9 @@ pub fn rebuild_from_grid_heights(world: &mut World, regenerate_all: bool) {
         world.deals = catalogs.deals;
         world.routes.clear();
         add_routes(world);
+        let world_seed = world.header.seed.clone();
+        vor_sim::diplomacy::generate_diplomacy(world, &world_seed);
+        vor_sim::military::generate_military(world, &world_seed);
     } else {
         vor_sim::features::markup_pack(&mut pack);
         vor_sim::features::define_groups(&mut pack, n_grid);

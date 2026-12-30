@@ -98,6 +98,9 @@ pub fn show(ui: &mut egui::Ui, ctx: ToolsContext<'_>) {
                 ui.toggle_value(&mut ctx.overviews.show_burgs, "Burgs");
                 ui.toggle_value(ctx.show_emblems_editor, "Emblems");
                 ui.toggle_value(&mut ctx.overviews.show_diplomacy, "Diplomacy");
+                ui.toggle_value(&mut ctx.overviews.show_military, "Military");
+                ui.toggle_value(&mut ctx.overviews.show_regiments, "Regiments");
+                ui.toggle_value(&mut ctx.overviews.show_battle, "Battle Simulator");
                 ui.toggle_value(&mut ctx.overviews.show_namesbases, "Names");
             });
         });
