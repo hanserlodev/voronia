@@ -241,6 +241,8 @@ impl App {
         let picked_cell = state.picked_cell;
         let overviews = state.overviews.clone();
         let tool_state = state.tool_state.clone();
+        let has_unsaved_changes = state.has_unsaved_changes;
+        let autosave_enabled = state.autosave_enabled;
 
         let mesh = build_fractal_landmass_mesh(
             &world.pack.vertices,
@@ -267,6 +269,8 @@ impl App {
         new_state.picked_cell = picked_cell;
         new_state.overviews = overviews;
         new_state.tool_state = tool_state;
+        new_state.has_unsaved_changes = has_unsaved_changes;
+        new_state.autosave_enabled = autosave_enabled;
         self.state = Some(new_state);
         window.request_redraw();
     }
@@ -372,6 +376,7 @@ struct State {
     autosave_enabled: bool,
     autosave_interval: f32,
     last_autosave: Instant,
+    has_unsaved_changes: bool,
     edit_buffer: EditBuffer,
     tool_state: ui::ToolState,
     overviews: ui::OverviewsState,
@@ -779,11 +784,8 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
 
     // --- FMG Overlay group: markers, ruler measurers, compass rose ---
     let (marker_pins_mesh, _marker_labels) = build_marker_pins(&world.markers);
-    let marker_emoji_font = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/fonts/NotoEmoji-Regular.ttf"
-    ))
-    .unwrap_or_default();
+    let marker_emoji_font =
+        std::fs::read(assets::asset_path("fonts/NotoEmoji-Regular.ttf")).unwrap_or_default();
     let marker_emoji_overlay =
         build_marker_emoji_mesh(&marker_emoji_font, &world.markers).map(|mesh| {
             StateLabelsOverlay::new(
@@ -803,11 +805,8 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         renderer.msaa_count,
         renderer.camera_bind_layout(),
     );
-    let label_font_bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/fonts/AlmendraSC-Regular.ttf"
-    ))
-    .unwrap_or_default();
+    let label_font_bytes =
+        std::fs::read(assets::asset_path("fonts/AlmendraSC-Regular.ttf")).unwrap_or_default();
     let letter_length = measure_letter(&label_font_bytes, 22.0);
     let state_label_paths = compute_state_label_paths(&world.pack, &world.states, letter_length);
 
@@ -1197,6 +1196,7 @@ async fn init_state(window: Arc<Window>, cfg: ViewerConfig) -> State {
         autosave_enabled: true,
         autosave_interval: 60.0,
         last_autosave: Instant::now(),
+        has_unsaved_changes: false,
         edit_buffer,
         tool_state: ui::ToolState::default(),
         overviews: ui::OverviewsState::default(),
@@ -2635,6 +2635,7 @@ impl State {
         // Incremental GPU layer updates for canvas brush strokes (no renderer teardown).
         let pending_flags = self.dirty_flags.take();
         if !pending_flags.is_empty() {
+            self.has_unsaved_changes = true;
             if pending_flags.contains(vor_render::layers::DirtyFlags::EMBLEMS) {
                 self.emblem_cache.invalidate();
             }
@@ -2658,11 +2659,12 @@ impl State {
         // preserving camera and active layers.
         if self.dirty {
             self.dirty = false;
+            self.has_unsaved_changes = true;
             self.reload_requested = true;
         }
 
-        // ---- Autosave ----
-        if self.autosave_enabled {
+        // ---- Autosave (only when there are unsaved edits) ----
+        if self.autosave_enabled && self.has_unsaved_changes {
             let elapsed = self.last_autosave.elapsed().as_secs_f32();
             if elapsed >= self.autosave_interval {
                 let vorn_path = self.map_path.with_extension("vorn");
@@ -2670,6 +2672,7 @@ impl State {
                     Ok(_) => {
                         tracing::info!("autosave: {}", vorn_path.display());
                         self.last_autosave = Instant::now();
+                        self.has_unsaved_changes = false;
                     }
                     Err(e) => {
                         tracing::warn!("autosave failed: {e}");
@@ -2729,6 +2732,21 @@ pub fn run_cli() -> anyhow::Result<()> {
         .init();
 
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        let bin = args.first().map(String::as_str).unwrap_or("voronia");
+        tracing::info!(
+            "Voronia v{} — Native Fantasy Map Generator & Atlas Editor\n\
+             Usage:\n  \
+               {bin} [path-to-.map|.vorn] [--export-vorn] [--export-json <full|minimal|pack|grid>]\n  \
+               {bin} --generate [--seed <seed>] [--width <px>] [--height <px>] [--cells <n>] [--template <name>] [--export-vorn|--export-svg|--export-json <mode>]",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        tracing::info!("voronia {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let export_only = args.iter().any(|a| a == "--export-vorn");
     let export_svg = args.iter().any(|a| a == "--export-svg");
     let export_json_kind = if args.iter().any(|a| a == "--export-json") {
@@ -2824,7 +2842,7 @@ pub fn run_cli() -> anyhow::Result<()> {
         return run(cfg).map_err(|e| anyhow::anyhow!("viewer: {e}"));
     }
 
-    if args.len() < 2 {
+    let Some(path) = positional_map_arg(&args) else {
         info!("no map argument given; generating initial showcase world with welcome screen");
         let request = worldgen::NewMapRequest {
             seed: "voronia".to_string(),
@@ -2842,12 +2860,7 @@ pub fn run_cli() -> anyhow::Result<()> {
             show_welcome: true,
         };
         return run(cfg).map_err(|e| anyhow::anyhow!("viewer: {e}"));
-    }
-    let path_idx = args
-        .iter()
-        .position(|a| !a.starts_with('-') && a != &args[0])
-        .unwrap_or(1);
-    let path = PathBuf::from(&args[path_idx]);
+    };
     info!("loading map: {}", path.display());
 
     let world = if path.extension().is_some_and(|e| e == "vorn") {
@@ -2914,4 +2927,27 @@ fn arg_value(args: &[String], key: &str) -> Option<String> {
         .position(|a| a == key)
         .and_then(|i| args.get(i + 1))
         .cloned()
+}
+
+/// Finds the first positional map path argument, skipping known `--flag value` pairs.
+fn positional_map_arg(args: &[String]) -> Option<PathBuf> {
+    let mut skip_next = false;
+    for arg in args.iter().skip(1) {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "--export-json" | "--seed" | "--width" | "--height" | "--cells" | "--template"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        return Some(PathBuf::from(arg));
+    }
+    None
 }

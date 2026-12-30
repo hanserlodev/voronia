@@ -16,13 +16,7 @@ use vor_sim::rng::Alea;
 
 /// Resolves the `assets/charges` directory containing the 338 FMG charge SVGs.
 pub fn charges_dir() -> PathBuf {
-    let cwd_path = PathBuf::from("assets").join("charges");
-    if cwd_path.is_dir() {
-        return cwd_path;
-    }
-    [env!("CARGO_MANIFEST_DIR"), "..", "..", "assets", "charges"]
-        .iter()
-        .collect()
+    crate::assets::asset_path("charges")
 }
 
 /// Opens a URL in the user's default browser using OS-native commands.

@@ -7,6 +7,56 @@ use vor_render::compass::CompassOverlay;
 use vor_render::goods::{GoodsIconQuad, GoodsIconsOverlay};
 use vor_render::relief::ReliefIconsOverlay;
 
+/// Resolves the Voronia `assets/` directory portably across packaged installs
+/// (Linux FHS `/usr/share/voronia/assets`, AppImage `../share/voronia/assets`,
+/// Windows portable `<exe_dir>/assets`), `VORONIA_ASSETS_DIR`, working directory,
+/// and dev `cargo run` workspaces.
+pub fn resolve_assets_dir() -> PathBuf {
+    if let Ok(env_dir) = std::env::var("VORONIA_ASSETS_DIR") {
+        let p = PathBuf::from(env_dir);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let next_to_exe = exe_dir.join("assets");
+            if next_to_exe.is_dir() {
+                return next_to_exe;
+            }
+            let fhs_relative = exe_dir
+                .join("..")
+                .join("share")
+                .join("voronia")
+                .join("assets");
+            if fhs_relative.is_dir() {
+                return fhs_relative;
+            }
+        }
+    }
+    for sys in [
+        "/usr/share/voronia/assets",
+        "/usr/local/share/voronia/assets",
+    ] {
+        let p = PathBuf::from(sys);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    let cwd = PathBuf::from("assets");
+    if cwd.is_dir() {
+        return cwd;
+    }
+    [env!("CARGO_MANIFEST_DIR"), "..", "..", "assets"]
+        .iter()
+        .collect()
+}
+
+/// Resolves a relative path inside Voronia's `assets/` directory.
+pub fn asset_path(rel: &str) -> PathBuf {
+    resolve_assets_dir().join(rel)
+}
+
 /// Loads a `.vorn` or `.map` world file from disk.
 pub fn load_world_file(path: &Path) -> anyhow::Result<World> {
     if path.extension().is_some_and(|e| e == "vorn") {
@@ -38,29 +88,12 @@ pub fn load_texture(
     if name == "none" || name == "None" || name.is_empty() {
         return None;
     }
-    let asset_path: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "..",
-        "..",
-        "assets",
-        "textures",
-        &format!("{}.jpg", name),
-    ]
-    .iter()
-    .collect();
-    let asset_path = if asset_path.exists() {
-        asset_path
+    let textures_dir = resolve_assets_dir().join("textures");
+    let jpg = textures_dir.join(format!("{name}.jpg"));
+    let asset_path = if jpg.exists() {
+        jpg
     } else {
-        let png: PathBuf = [
-            env!("CARGO_MANIFEST_DIR"),
-            "..",
-            "..",
-            "assets",
-            "textures",
-            &format!("{}.png", name),
-        ]
-        .iter()
-        .collect();
+        let png = textures_dir.join(format!("{name}.png"));
         if png.exists() {
             png
         } else {
@@ -112,17 +145,10 @@ pub fn load_ocean_pattern(
     camera_layout: &wgpu::BindGroupLayout,
     name: &str,
 ) -> Option<vor_render::OceanPatternOverlay> {
-    let asset_path: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "..",
-        "..",
-        "assets",
-        "textures",
-        "ocean",
-        &format!("{}.png", name),
-    ]
-    .iter()
-    .collect();
+    let asset_path = resolve_assets_dir()
+        .join("textures")
+        .join("ocean")
+        .join(format!("{name}.png"));
     let rgba = match image::ImageReader::open(&asset_path) {
         Ok(reader) => match reader.decode() {
             Ok(img) => img.to_rgba8(),
@@ -174,17 +200,10 @@ pub fn load_relief_atlas(
     camera_layout: &wgpu::BindGroupLayout,
     icons: &[vor_render::relief::ReliefIcon],
 ) -> Option<ReliefIconsOverlay> {
-    let asset_path: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "..",
-        "..",
-        "assets",
-        "textures",
-        "relief",
-        "atlas.png",
-    ]
-    .iter()
-    .collect();
+    let asset_path = resolve_assets_dir()
+        .join("textures")
+        .join("relief")
+        .join("atlas.png");
     let rgba = match image::ImageReader::open(&asset_path) {
         Ok(reader) => match reader.decode() {
             Ok(img) => img.to_rgba8(),
@@ -222,17 +241,10 @@ pub fn load_goods_atlas(
     camera_layout: &wgpu::BindGroupLayout,
     quads: &[GoodsIconQuad],
 ) -> Option<GoodsIconsOverlay> {
-    let asset_path: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "..",
-        "..",
-        "assets",
-        "textures",
-        "goods",
-        "atlas.png",
-    ]
-    .iter()
-    .collect();
+    let asset_path = resolve_assets_dir()
+        .join("textures")
+        .join("goods")
+        .join("atlas.png");
     let rgba = match image::ImageReader::open(&asset_path) {
         Ok(reader) => match reader.decode() {
             Ok(img) => img.to_rgba8(),
@@ -269,16 +281,7 @@ pub fn load_compass_texture(
     msaa_count: u32,
     camera_layout: &wgpu::BindGroupLayout,
 ) -> Option<CompassOverlay> {
-    let asset_path: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "..",
-        "..",
-        "assets",
-        "textures",
-        "compass.png",
-    ]
-    .iter()
-    .collect();
+    let asset_path = resolve_assets_dir().join("textures").join("compass.png");
     let rgba = match image::ImageReader::open(&asset_path) {
         Ok(reader) => match reader.decode() {
             Ok(img) => img.to_rgba8(),
